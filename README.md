@@ -18,7 +18,7 @@ Por enquanto há um caderno só (a árvore de arquivos é a fase 2). Ele é salv
 |---|---|
 | Caneta, Marcador, Marca-texto, Lápis | **Caneta:** pressão na espessura (Sensível/Normal/Firme). **Marcador:** espessura fixa. **Marca-texto:** translúcido e sempre por baixo da tinta. **Lápis:** fino, com a pressão na opacidade. |
 | Espessura | Três atalhos por pincel. Tocar no atalho já escolhido abre o deslizador, e na caneta e no lápis também a sensibilidade. |
-| Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. |
+| Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. **Sub-cores:** parar 0,5 s numa cor do anel (com a ponta pairando ou o dedo encostado) escurece o resto e mostra 7 tons dela num arco, do mais claro ao mais escuro, com um ✕ embaixo. O tom escolhido substitui aquela cor no anel. Pelo toque: toque no tom, ou arraste o dedo até ele e solte; o ✕ (ou tocar fora) volta ao anel. |
 | Borracha | Tocar de novo abre a escolha entre **traço inteiro** e **parcial**, e o tamanho. O tamanho é na tela, então não muda com o zoom. |
 | Selecionar | Circule traços com a caneta: entra quem tem pelo menos metade do traço dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor**. Tocar fora encerra e volta para a caneta. |
 | Desfazer / Refazer | Botões na barra. O histórico vale enquanto o app está aberto. |
@@ -26,7 +26,7 @@ Por enquanto há um caderno só (a árvore de arquivos é a fase 2). Ele é salv
 
 **Botões da caneta:**
 - **De baixo:** liga e desliga a borracha.
-- **De cima:** segurado com a caneta pairando, abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão.
+- **De cima:** segurado com a caneta pairando, abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
 - **Curto (botão 3):** um clique rápido entra e sai do Selecionar. Segurado, subir ou descer a ponta muda o tamanho da ferramenta atual (pincel ou borracha). Cerca de 40 dp de movimento dobra ou divide o tamanho por 2. Enquanto ele está segurado, a caneta não escreve. Um mini menu parado mostra o deslizador e o valor, e uma bolinha na ponta mostra o tamanho do traço na cor atual.
 - Em **Ajustes** dá para inverter os botões de cima e de baixo.
 

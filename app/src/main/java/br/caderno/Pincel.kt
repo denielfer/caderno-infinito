@@ -28,10 +28,6 @@ enum class Sensibilidade(val rotulo: String, val pressaoMaxima: Float) {
     BAIXA("Firme", 0.6f),
 }
 
-/** Pincel da tela de teste da fase 0 (CanvasDeTeste), mantido enquanto ela existir. */
-fun familiaCanetaPressao(sensibilidade: Sensibilidade): BrushFamily =
-    Pinceis.familia(TipoPincel.CANETA, sensibilidade.pressaoMaxima)
-
 /** Famílias de pincel do Ink para cada [TipoPincel], guardadas para não recriar a cada traço. */
 @OptIn(ExperimentalInkCustomBrushApi::class)
 object Pinceis {
