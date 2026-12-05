@@ -1,7 +1,11 @@
 package br.caderno
 
+import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,17 +18,30 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import android.provider.Settings
+import br.caderno.dados.Anexos
+import br.caderno.dados.Importador
 import br.caderno.dados.ModoJogo
+import br.caderno.dados.Repositorio
 import br.caderno.dados.SessaoArvore
 import br.caderno.dados.SessaoCaderno
+import br.caderno.modelo.Afim
+import br.caderno.modelo.Cena
 import br.caderno.modelo.EdicaoArvore
+import br.caderno.modelo.FonteImagem
+import br.caderno.modelo.NovaImagem
+import br.caderno.modelo.Posicionamento
+import br.caderno.modelo.Props
+import br.caderno.modelo.Registro
 import br.caderno.modelo.TipoNo
 import br.caderno.tela.CacheTinta
 import br.caderno.tela.CanvasCaderno
@@ -69,6 +86,25 @@ class MainActivity : ComponentActivity() {
     private val pastaCadernos get() = File(filesDir, "cadernos")
     private var anelParaSelecao = false
     private var layoutAplicado: LayoutBarra? = null
+    private val importador by lazy { Importador(contentResolver) }
+
+    /** "Compartilhar com" que chegou antes de o caderno terminar de abrir. */
+    private var compartilhadoPendente: Intent? = null
+
+    /** Foto que a câmera está tirando: o arquivo e o endereço dele para a câmera. */
+    private var fotoPendente: Pair<File, Uri>? = null
+
+    private val escolherImagens = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) inserirImagens(uris)
+    }
+    private val escolherPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) perguntarPdf(uri)
+    }
+    private val camera = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val (arq, uri) = fotoPendente ?: return@registerForActivityResult
+        fotoPendente = null
+        if (ok) inserirImagens(listOf(uri)) { arq.delete() } else arq.delete()
+    }
 
     private val modoJogo by lazy {
         val prefs = getSharedPreferences("caderno", Context.MODE_PRIVATE)
@@ -96,6 +132,28 @@ class MainActivity : ComponentActivity() {
         override fun definirFundo(fundo: Fundo) = canvas.definirFundo(fundo)
         override fun quantidadeTracos() = canvas.quantidadeTracos
         override fun limparCaderno() = canvas.limparTudo()
+        override fun inserirImagem() = escolherImagens.launch(arrayOf("image/*"))
+        override fun inserirPdf() = escolherPdf.launch(arrayOf("application/pdf"))
+        override fun tirarFoto() {
+            val arq = File(Importador.pastaCamera(cacheDir), "foto-${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.arquivos", arq)
+            fotoPendente = arq to uri
+            try {
+                camera.launch(uri)
+            } catch (_: android.content.ActivityNotFoundException) {
+                fotoPendente = null
+                avisar("Nenhum app de câmera encontrado")
+            }
+        }
+        override fun colar() {
+            val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
+            val uris = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip!!.getItemAt(it).uri }
+            when {
+                uris.isEmpty() -> avisar("Não há imagem copiada para colar")
+                clip!!.description.hasMimeType("application/pdf") -> perguntarPdf(uris.first())
+                else -> inserirImagens(uris)
+            }
+        }
         override fun abrirAnelDeCores(x: Float, y: Float) = abrirAnel(x, y, 0, paraSelecao = false, pelaCaneta = false)
         override fun gerarTracosDeTeste(quantidade: Int) = canvas.gerarTracosDeTeste(quantidade)
     }
@@ -181,6 +239,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putLong("disp", disp).apply()
         }
         estadoGaveta.pastasAbertas = prefs.getStringSet("pastas_abertas", emptySet())!!.toSet()
+        if (savedInstanceState == null && ehCompartilhamento(intent)) compartilhadoPendente = intent
         val atual = prefs.getString("caderno_atual", null) ?: UUID.randomUUID().toString()
         abrirCaderno(atual)
         carregarArvore()
@@ -215,6 +274,7 @@ class MainActivity : ComponentActivity() {
                 canvas.conectar(sess, tinta)
                 val vp = prefs().getString("vp_$id", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
                 if (vp != null) canvas.restaurarViewport(vp.toFloatArray()) else canvas.centralizar()
+                compartilhadoPendente?.let { compartilhadoPendente = null; receberCompartilhado(it) }
             },
         )
     }
@@ -222,6 +282,132 @@ class MainActivity : ComponentActivity() {
     private fun salvarViewport() {
         if (idCaderno.isEmpty()) return
         prefs().edit().putString("vp_$idCaderno", canvas.estadoViewport().joinToString(",")).apply()
+    }
+
+    // ------------------------------------------------------------------ imagens e PDF
+
+    private fun avisar(texto: String) = Toast.makeText(this, texto, Toast.LENGTH_LONG).show()
+
+    /**
+     * Importa as imagens em segundo plano e as põe no centro da tela, já selecionadas (várias:
+     * em escada). [depois] roda no fundo, depois de copiar (ex.: apagar a foto temporária).
+     */
+    private fun inserirImagens(uris: List<Uri>, depois: () -> Unit = {}) {
+        val s = sessao ?: return
+        val anexos = Anexos(s.pasta)
+        fundo.execute {
+            val res = uris.map { runCatching { importador.importarImagem(it, anexos) } }
+            depois()
+            principal.post {
+                val ok = res.mapNotNull { it.getOrNull() }
+                val falhas = res.count { it.isFailure }
+                if (falhas > 0) {
+                    avisar(if (ok.isEmpty()) "Não consegui abrir essa imagem" else "$falhas das imagens não puderam ser abertas")
+                }
+                if (ok.isEmpty()) return@post
+                if (canvas.sessaoAtual !== s) return@post // trocou de caderno no meio
+                val vis = canvas.areaVisivel()
+                val dens = resources.displayMetrics.density
+                val novas = ok.mapIndexed { i, im ->
+                    val l = Posicionamento.imagem(im.larguraPx, im.alturaPx, dens, vis)
+                    val escada = Afim.translacao(ESCADA * i, ESCADA * i)
+                    NovaImagem(FonteImagem(im.anexo), l.largura, l.altura, escada.apos(l.transformacao))
+                }
+                canvas.inserirImagens(novas, selecionarNovas = true)
+            }
+        }
+    }
+
+    private fun perguntarPdf(uri: Uri) {
+        val titulo = importador.titulo(uri)
+        AlertDialog.Builder(this)
+            .setTitle(titulo ?: "PDF")
+            .setMessage("Abrir como um caderno novo ou inserir as páginas no caderno aberto?")
+            .setPositiveButton("Caderno novo") { _, _ -> pdfEmCadernoNovo(uri) }
+            .setNeutralButton("Inserir aqui") { _, _ -> pdfNoCadernoAberto(uri) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /** As páginas entram no caderno aberto, uma embaixo da outra, a primeira no centro da tela. */
+    private fun pdfNoCadernoAberto(uri: Uri) {
+        val s = sessao ?: return
+        fundo.execute {
+            val r = runCatching { importador.importarPdf(uri, Anexos(s.pasta)) }
+            principal.post {
+                r.exceptionOrNull()?.let { avisar("Não consegui abrir o PDF: ${it.message}"); return@post }
+                val pdf = r.getOrThrow()
+                if (canvas.sessaoAtual !== s) return@post
+                val vis = canvas.areaVisivel()
+                val altura1 = pdf.paginasPt.first().second * Posicionamento.UNIDADES_POR_PONTO
+                val lugares = Posicionamento.paginas(pdf.paginasPt, vis.centroX, vis.centroY - altura1 / 2f)
+                canvas.inserirImagens(
+                    lugares.mapIndexed { i, l -> NovaImagem(FonteImagem(pdf.anexo, i), l.largura, l.altura, l.transformacao) },
+                    selecionarNovas = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Caderno novo com o nome do PDF, na mesma pasta do caderno aberto: as páginas são gravadas
+     * direto no log dele, e ele abre mostrando o topo da primeira página.
+     */
+    private fun pdfEmCadernoNovo(uri: Uri) {
+        val id = UUID.randomUUID().toString()
+        val pasta = File(pastaCadernos, id)
+        val larguraTela = canvas.width
+        fundo.execute {
+            val r = runCatching {
+                val pdf = importador.importarPdf(uri, Anexos(pasta))
+                val repo = Repositorio(pasta, disp)
+                repo.garantirCriado(id)
+                val cena = Cena(disp)
+                val lugares = Posicionamento.paginas(pdf.paginasPt, 0f, 0f)
+                repo.anexar(lugares.mapIndexed { i, l ->
+                    Registro.CriaImagem(
+                        cena.novoId(), cena.novaVersao(), cena.novoZ(), FonteImagem(pdf.anexo, i),
+                        l.largura, l.altura, Props(l.transformacao, cor = 0),
+                    )
+                })
+                pdf
+            }
+            if (r.isFailure) pasta.deleteRecursively()
+            principal.post {
+                r.exceptionOrNull()?.let { avisar("Não consegui abrir o PDF: ${it.message}"); return@post }
+                val pdf = r.getOrThrow()
+                val dens = resources.displayMetrics.density
+                // Mostra a primeira página centrada, a 100% (ou menor, se não couber na largura).
+                val largura1 = pdf.paginasPt.first().first * Posicionamento.UNIDADES_POR_PONTO
+                val zoom = minOf(1f, larguraTela * 0.95f / dens / largura1)
+                prefs().edit().putString("vp_$id", "$zoom,${larguraTela / 2f},${24f * dens}").apply()
+                val mae = sessaoArvore?.arvore?.mae(idCaderno)
+                sessaoArvore?.aplicar(EdicaoArvore.criar(id, TipoNo.CADERNO, pdf.titulo ?: Datas.nomeNovoCaderno(System.currentTimeMillis()), mae))
+                abrirCaderno(id)
+            }
+        }
+    }
+
+    private fun ehCompartilhamento(i: Intent?) =
+        i != null && (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (ehCompartilhamento(intent)) receberCompartilhado(intent)
+    }
+
+    /** "Compartilhar com Meu caderno": imagens entram no caderno aberto; PDF pergunta. */
+    private fun receberCompartilhado(intent: Intent) {
+        if (canvas.sessaoAtual == null) { compartilhadoPendente = intent; return }
+        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        }
+        if (uris.isEmpty()) { avisar("Nada para inserir"); return }
+        fecharGaveta()
+        val pdf = intent.type == "application/pdf" || contentResolver.getType(uris.first()) == "application/pdf"
+        if (pdf) perguntarPdf(uris.first()) else inserirImagens(uris)
     }
 
     // ------------------------------------------------------------------ árvore
@@ -502,6 +688,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        canvas.camada.fechar()
         sessao?.fechar()
         sessaoArvore?.fechar()
         fundo.shutdown()
@@ -514,5 +701,8 @@ class MainActivity : ComponentActivity() {
         /** Largura da borda esquerda de onde o dedo puxa a gaveta, e quanto precisa andar. */
         const val BORDA_DP = 24f
         const val PUXAO_DP = 32f
+
+        /** Deslocamento entre várias imagens inseridas juntas, no mundo. */
+        const val ESCADA = 24f
     }
 }

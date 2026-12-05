@@ -85,12 +85,13 @@ class CenaTest {
     }
 
     @Test
-    fun ordemDeDesenhoPoeMarcaTextoPorBaixo() {
+    fun ordemDeDesenhoQuemVemDepoisFicaPorCima() {
         val c = Cena(DISP_A)
         val antiga = Aux.cria(c, Aux.linha(0f, 10f))
         val marca = Aux.cria(c, Aux.linha(0f, 10f), Estilo(TipoPincel.MARCA_TEXTO, 0x66FFFF00, 20f))
-        c.aplicarTodos(listOf(antiga, marca)) // o marca-texto foi criado depois, mas fica embaixo
+        c.aplicarTodos(listOf(marca, antiga)) // a ordem de chegada não importa, só o z
         val ordem = c.visiveisEm(Retangulo(-50f, -50f, 50f, 50f)).map { it.id }
-        assertEquals(listOf(marca.id, antiga.id), ordem.filter { it == marca.id || it == antiga.id })
+        // O marca-texto veio depois: fica por cima, como qualquer outro elemento.
+        assertEquals(listOf(antiga.id, marca.id), ordem.filter { it == marca.id || it == antiga.id })
     }
 }

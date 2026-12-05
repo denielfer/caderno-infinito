@@ -3,6 +3,9 @@ package br.caderno.modelo
 /** Um passo desfazível: as propriedades de um elemento antes e depois. */
 data class Passo(val id: IdElemento, val antes: Props, val depois: Props)
 
+/** Imagem a criar: [largura] x [altura] nas coordenadas locais, posta no mundo por [transformacao]. */
+data class NovaImagem(val fonte: FonteImagem, val largura: Float, val altura: Float, val transformacao: Afim)
+
 /** Uma ação do usuário (um traço, uma passada de borracha, um arrasto da seleção). */
 class Comando(val passos: List<Passo>)
 
@@ -45,16 +48,33 @@ class Editor(
         return r.id
     }
 
+    /**
+     * Cria imagens (ou páginas de PDF) num só passo de desfazer, por cima de tudo, na ordem dada.
+     * Cada uma: fonte, tamanho local e posição no mundo. Devolve os ids na mesma ordem.
+     */
+    fun adicionarImagens(novas: List<NovaImagem>): List<IdElemento> {
+        val registros = novas.map { n ->
+            Registro.CriaImagem(
+                id = cena.novoId(), versao = cena.novaVersao(), z = cena.novoZ(),
+                fonte = n.fonte, largura = n.largura, altura = n.altura,
+                props = Props(transformacao = n.transformacao, cor = 0),
+            )
+        }
+        executar(registros)
+        registrar(registros.map { Passo(it.id, it.props.copy(apagado = true), it.props) })
+        return registros.map { it.id }
+    }
+
     fun apagar(ids: Collection<IdElemento>) {
         val passos = ids.mapNotNull { id ->
-            val t = cena.traco(id)?.takeIf { it.visivel } ?: return@mapNotNull null
+            val t = cena.elemento(id)?.takeIf { it.visivel } ?: return@mapNotNull null
             Passo(id, t.props, t.props.copy(apagado = true))
         }
         aplicarPassos(passos, depois = true)
         registrar(passos)
     }
 
-    /** Apaga todos os traços visíveis num só passo de desfazer. Devolve quantos apagou. */
+    /** Apaga todos os elementos visíveis (traços e imagens) num só passo de desfazer. Devolve quantos apagou. */
     fun limparTudo(): Int {
         val ids = cena.todos.filter { it.visivel }.map { it.id }
         if (ids.isEmpty()) return 0
@@ -92,14 +112,14 @@ class Editor(
     fun transformar(ids: Collection<IdElemento>, delta: Afim) {
         if (delta.identidade) return
         val passos = ids.mapNotNull { id ->
-            val t = cena.traco(id)?.takeIf { it.visivel } ?: return@mapNotNull null
+            val t = cena.elemento(id)?.takeIf { it.visivel } ?: return@mapNotNull null
             Passo(id, t.props, t.props.copy(transformacao = delta.apos(t.props.transformacao)))
         }
         aplicarPassos(passos, depois = true)
         registrar(passos)
     }
 
-    /** Troca a cor; no marca-texto mantém a transparência que ele já tinha. */
+    /** Troca a cor dos traços (imagens não têm cor); no marca-texto mantém a transparência que ele já tinha. */
     fun recolorir(ids: Collection<IdElemento>, cor: Int) {
         val passos = ids.mapNotNull { id ->
             val t = cena.traco(id)?.takeIf { it.visivel } ?: return@mapNotNull null
@@ -110,15 +130,22 @@ class Editor(
         registrar(passos)
     }
 
-    /** Copia os elementos, com [delta] aplicado às cópias. Devolve os ids novos (na mesma ordem). */
+    /** Copia os elementos, com [delta] aplicado às cópias (por cima de tudo). Devolve os ids novos (na mesma ordem). */
     fun duplicar(ids: Collection<IdElemento>, delta: Afim): List<IdElemento> {
-        val originais = ids.mapNotNull { cena.traco(it)?.takeIf { t -> t.visivel } }.sortedBy { it.chaveOrdem }
-        val registros = originais.map { t ->
-            criar(t.estilo, t.entradas, delta.apos(t.props.transformacao), null, t.props.cor)
+        val originais = ids.mapNotNull { cena.elemento(it)?.takeIf { t -> t.visivel } }.sortedBy { it.chaveOrdem }
+        val novos = originais.map { t ->
+            val tr = delta.apos(t.props.transformacao)
+            when (t) {
+                is Traco -> criar(t.estilo, t.entradas, tr, null, t.props.cor).let { Triple(it, it.id, it.props) }
+                is Imagem -> Registro.CriaImagem(
+                    cena.novoId(), cena.novaVersao(), cena.novoZ(), t.fonte, t.largura, t.altura,
+                    t.props.copy(transformacao = tr),
+                ).let { Triple(it, it.id, it.props) }
+            }
         }
-        executar(registros)
-        registrar(registros.map { Passo(it.id, it.props.copy(apagado = true), it.props) })
-        return registros.map { it.id }
+        executar(novos.map { it.first })
+        registrar(novos.map { (_, id, p) -> Passo(id, p.copy(apagado = true), p) })
+        return novos.map { it.second }
     }
 
     fun definirMeta(chave: String, valor: String) {

@@ -47,7 +47,7 @@ class SessaoCaderno(
                 val cena = Cena(disp)
                 cena.aplicarTodos(carga.registros)
                 if (Compactacao.valeAPena(carga.meusRegistros, cena)) repo.compactar(cena)
-                for (t in cena.todos) if (t.visivel) preparar(t)
+                for (t in cena.todos) if (t is Traco && t.visivel) preparar(t)
                 editor = Editor(cena, gravar = ::gravar, aoMudar = aoMudar)
                 principal(Runnable { pronto(this, null) })
             } catch (t: Throwable) {

@@ -7,13 +7,44 @@ enum class TipoPincel(val codigo: Int, val rotulo: String) {
     CANETA(1, "Caneta"),
     MARCADOR(2, "Marcador"),
     MARCA_TEXTO(3, "Marca-texto"),
-    LAPIS(4, "Lápis");
+    LAPIS(4, "Lápis"),
+    LAPIS_SEM_PRESSAO(5, "Lápis sem pressão");
 
     /** Pincéis cuja espessura (e no lápis, a opacidade) segue a pressão. */
     val usaPressao get() = this == CANETA || this == LAPIS
 
+    /** O botão da barra deste pincel: o Marcador é uma variante da Caneta, o lápis sem pressão, do Lápis. */
+    val grupo: TipoPincel
+        get() = when (this) {
+            MARCADOR -> CANETA
+            LAPIS_SEM_PRESSAO -> LAPIS
+            else -> this
+        }
+
+    /** A variante que um botão ([grupo]) usa enquanto não se escolheu outra: o Lápis começa sem pressão. */
+    val variantePadrao: TipoPincel
+        get() = when (grupo) {
+            LAPIS -> LAPIS_SEM_PRESSAO
+            else -> grupo
+        }
+
+    /** As variantes de um botão ([grupo]), a principal primeiro. */
+    val variantes: List<TipoPincel> get() = entries.filter { it.grupo == this }
+
+    /** Texto pequeno embaixo do botão, quando o botão tem mais de uma variante. */
+    val rotuloVariante: String
+        get() = when (this) {
+            CANETA, LAPIS -> "com pressão"
+            MARCADOR -> "marcador"
+            LAPIS_SEM_PRESSAO -> "sem pressão"
+            MARCA_TEXTO -> ""
+        }
+
     companion object {
         fun doCodigo(c: Int) = entries.firstOrNull { it.codigo == c } ?: CANETA
+
+        /** Os botões de pincel da barra, nesta ordem. */
+        val GRUPOS = listOf(CANETA, MARCA_TEXTO, LAPIS)
     }
 }
 
@@ -24,6 +55,18 @@ const val ESPESSURA_MAX = 1.6f
 /** No lápis a pressão muda menos a espessura e mais a opacidade. */
 const val LAPIS_ESPESSURA_MIN = 0.55f
 const val LAPIS_ESPESSURA_MAX = 1.15f
+
+/** Opacidade do lápis com pressão leve (com pressão máxima, 1). */
+const val LAPIS_OPACIDADE_MIN = 0.35f
+
+/** O lápis sem pressão desenha como o lápis comum a 90% da pressão máxima, sempre. */
+const val FRACAO_SEM_PRESSAO = 0.9f
+
+/** Espessura relativa do lápis sem pressão. */
+const val LAPIS_SEM_PRESSAO_ESPESSURA = LAPIS_ESPESSURA_MIN + (LAPIS_ESPESSURA_MAX - LAPIS_ESPESSURA_MIN) * FRACAO_SEM_PRESSAO
+
+/** Opacidade do lápis sem pressão. */
+const val LAPIS_SEM_PRESSAO_OPACIDADE = LAPIS_OPACIDADE_MIN + (1f - LAPIS_OPACIDADE_MIN) * FRACAO_SEM_PRESSAO
 
 /**
  * Como o traço foi feito. [tamanho] é em unidades do mundo (1 unidade = 1 dp com zoom 100%).
@@ -41,6 +84,7 @@ data class Estilo(
         val mult = when (tipo) {
             TipoPincel.CANETA -> ESPESSURA_MIN + (ESPESSURA_MAX - ESPESSURA_MIN) * p
             TipoPincel.LAPIS -> LAPIS_ESPESSURA_MIN + (LAPIS_ESPESSURA_MAX - LAPIS_ESPESSURA_MIN) * p
+            TipoPincel.LAPIS_SEM_PRESSAO -> LAPIS_SEM_PRESSAO_ESPESSURA
             else -> 1f
         }
         return tamanho * mult / 2f
@@ -50,6 +94,7 @@ data class Estilo(
         get() = tamanho / 2f * when (tipo) {
             TipoPincel.CANETA -> ESPESSURA_MAX
             TipoPincel.LAPIS -> LAPIS_ESPESSURA_MAX
+            TipoPincel.LAPIS_SEM_PRESSAO -> LAPIS_SEM_PRESSAO_ESPESSURA
             else -> 1f
         }
 }
@@ -138,6 +183,14 @@ data class Props(
     val apagado: Boolean = false,
 )
 
+/**
+ * De onde vem o conteúdo de uma imagem: um anexo do caderno ("<sha-256>.<ext>", na pasta
+ * anexos/) e, se o anexo for PDF, a página (a partir de 0). [pagina] = -1 para imagem comum.
+ */
+data class FonteImagem(val anexo: String, val pagina: Int = -1) {
+    val ehPdf get() = pagina >= 0
+}
+
 /** O que vai para o arquivo. Cada aparelho só acrescenta registros ao próprio log. */
 sealed class Registro {
     abstract val versao: Versao
@@ -152,6 +205,20 @@ sealed class Registro {
         val props: Props,
     ) : Registro()
 
+    /**
+     * Cria uma imagem (ou página de PDF). Nas coordenadas locais ela ocupa o retângulo
+     * (0, 0)–([largura], [altura]); a posição no mundo vem de [Props.transformacao].
+     */
+    data class CriaImagem(
+        val id: IdElemento,
+        override val versao: Versao,
+        val z: Long,
+        val fonte: FonteImagem,
+        val largura: Float,
+        val altura: Float,
+        val props: Props,
+    ) : Registro()
+
     /** Novas propriedades de um elemento (mover, recolorir, apagar, restaurar). */
     data class Altera(val id: IdElemento, override val versao: Versao, val props: Props) : Registro()
 
@@ -159,12 +226,10 @@ sealed class Registro {
     data class Meta(val chave: String, val valor: String, override val versao: Versao) : Registro()
 }
 
-/** Estado vivo de um traço na memória. */
-class Traco(
+/** Estado vivo de um elemento do caderno (traço ou imagem) na memória. */
+sealed class Elemento(
     val id: IdElemento,
     val z: Long,
-    val estilo: Estilo,
-    val entradas: Entradas,
     props: Props,
     versaoProps: Versao,
     /** Versão do Cria, para a compactação saber quem criou. */
@@ -175,18 +240,48 @@ class Traco(
     var versaoProps: Versao = versaoProps
         internal set
 
-    /** Limites nas coordenadas do traço, já com a espessura. */
-    val limitesLocais: Retangulo = entradas.limites().expandir(max(estilo.meiaLarguraMaxima, 0.5f))
+    /** Limites nas coordenadas do elemento (num traço, já com a espessura). */
+    abstract val limitesLocais: Retangulo
 
     val limitesMundo: Retangulo get() = props.transformacao.aplicar(limitesLocais)
 
     val visivel get() = !props.apagado
 
-    /** Ordem de desenho: marca-texto por baixo, depois z, depois id. */
-    val chaveOrdem: OrdemDesenho get() = OrdemDesenho(if (estilo.tipo == TipoPincel.MARCA_TEXTO) 0 else 1, z, id)
+    /** Ordem de desenho: quem veio depois (z maior) fica por cima, seja traço ou imagem. Empate: id. */
+    val chaveOrdem: OrdemDesenho get() = OrdemDesenho(z, id)
 }
 
-data class OrdemDesenho(val camada: Int, val z: Long, val id: IdElemento) : Comparable<OrdemDesenho> {
-    override fun compareTo(other: OrdemDesenho) =
-        compareValuesBy(this, other, { it.camada }, { it.z }, { it.id })
+class Traco(
+    id: IdElemento,
+    z: Long,
+    val estilo: Estilo,
+    val entradas: Entradas,
+    props: Props,
+    versaoProps: Versao,
+    versaoCria: Versao,
+) : Elemento(id, z, props, versaoProps, versaoCria) {
+    override val limitesLocais: Retangulo = entradas.limites().expandir(max(estilo.meiaLarguraMaxima, 0.5f))
+}
+
+class Imagem(
+    id: IdElemento,
+    z: Long,
+    val fonte: FonteImagem,
+    val largura: Float,
+    val altura: Float,
+    props: Props,
+    versaoProps: Versao,
+    versaoCria: Versao,
+) : Elemento(id, z, props, versaoProps, versaoCria) {
+    override val limitesLocais = Retangulo(0f, 0f, largura, altura)
+
+    /** O ponto (x, y) do mundo cai dentro da imagem (considerando rotação)? */
+    fun contem(x: Float, y: Float): Boolean {
+        val inv = props.transformacao.inversa() ?: return false
+        return limitesLocais.contem(inv.x(x, y), inv.y(x, y))
+    }
+}
+
+data class OrdemDesenho(val z: Long, val id: IdElemento) : Comparable<OrdemDesenho> {
+    override fun compareTo(other: OrdemDesenho) = compareValuesBy(this, other, { it.z }, { it.id })
 }

@@ -42,8 +42,10 @@ class CliqueOuSeguraTest {
         assertEquals(c, CliqueOuSegura.pincelVizinho(l, 1))
         assertEquals(l, CliqueOuSegura.pincelVizinho(c, -1))
         assertEquals(c, CliqueOuSegura.pincelVizinho(mt, -1))
-        // Marcador está fora do ciclo: vai para o vizinho na ordem (Caneta, Marcador, Marca-texto, Lápis).
+        // As variantes contam como o botão delas: Marcador = Caneta, lápis sem pressão = Lápis.
         assertEquals(mt, CliqueOuSegura.pincelVizinho(TipoPincel.MARCADOR, 1))
-        assertEquals(c, CliqueOuSegura.pincelVizinho(TipoPincel.MARCADOR, -1))
+        assertEquals(l, CliqueOuSegura.pincelVizinho(TipoPincel.MARCADOR, -1))
+        assertEquals(c, CliqueOuSegura.pincelVizinho(TipoPincel.LAPIS_SEM_PRESSAO, 1))
+        assertEquals(mt, CliqueOuSegura.pincelVizinho(TipoPincel.LAPIS_SEM_PRESSAO, -1))
     }
 }

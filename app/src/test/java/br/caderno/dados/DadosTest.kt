@@ -51,6 +51,14 @@ class DadosTest {
     }
 
     @Test
+    fun todosOsPinceisIdaEVolta() {
+        for (t in TipoPincel.entries) {
+            val r = Registro.Cria(IdElemento(A, 2), Versao(1, A), 0, estilo.copy(tipo = t), Codec.quantizar(entradas()), Props(cor = 7))
+            assertEquals(r, Codec.decodificar(Codec.codificar(r)))
+        }
+    }
+
+    @Test
     fun quantizarEhEstavel() {
         val bruta = Entradas(floatArrayOf(0.1234567f, 1000.3333f), floatArrayOf(-5.55555f, 7f), longArrayOf(0, 16),
             floatArrayOf(0.123456f, 0.9f), null, null)
