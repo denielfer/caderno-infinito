@@ -274,6 +274,9 @@ sealed class Registro {
     /** Põe o elemento [id] numa página de visualizador ([dono]), ou o tira de lá (null). */
     data class NaPagina(val id: IdElemento, override val versao: Versao, val dono: Dono?) : Registro()
 
+    /** Põe o elemento [id] na camada [camada] (id de [Camadas]; sem registro, vale [Camadas.BASE]). */
+    data class NaCamada(val id: IdElemento, override val versao: Versao, val camada: String) : Registro()
+
     /** Novas propriedades de um elemento (mover, recolorir, apagar, restaurar). */
     data class Altera(val id: IdElemento, override val versao: Versao, val props: Props) : Registro()
 

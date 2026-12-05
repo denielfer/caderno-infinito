@@ -37,14 +37,14 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 | Espessura | Três atalhos por pincel. Tocar no atalho já escolhido abre o deslizador, e na caneta e no lápis também a sensibilidade. |
 | Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. **Sub-cores:** parar 0,5 s numa cor do anel (com a ponta pairando ou o dedo encostado) escurece o resto e mostra 7 tons dela num arco, do mais claro ao mais escuro, com um ✕ embaixo. O tom escolhido substitui aquela cor no anel. Pelo toque: toque no tom, ou arraste o dedo até ele e solte; o ✕ (ou tocar fora) volta ao anel. |
 | Borracha | Tocar de novo abre a escolha entre **parcial** (o padrão) e **traço inteiro**, e o tamanho. O tamanho é na tela, então não muda com o zoom. Com **Tamanho pela pressão** ligado, o tamanho escolhido é o máximo, alcançado com a mesma pressão que dá a espessura máxima da caneta (Sensível/Normal/Firme); encostando de leve, a borracha fica com 1/4 dele. Pairando, o círculo mostra o tamanho máximo. |
-| Selecionar | Circule com a caneta: entra o traço, a imagem ou o link que tiver pelo menos metade dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor** (a cor só muda os traços). Com a seleção aberta, o dedo também arrasta a caixa e as alças e toca no menu. Tocar fora encerra e volta para a caneta. |
+| Selecionar | Circule com a caneta: entra o traço, a imagem ou o link que tiver pelo menos metade dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. Só entra o que está na camada ativa. O menu tem **Apagar**, **Duplicar**, **Cor** (a cor só muda os traços) e **Camada** (leva a seleção para outra camada). Com a seleção aberta, o dedo também arrasta a caixa e as alças e toca no menu. Tocar fora encerra e volta para a caneta. |
 | Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app), e **Link…** (veja Links, abaixo). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto), se entra **aqui**, no caderno aberto, com as páginas uma embaixo da outra, ou se entra **como visualizador** (veja abaixo). |
 | Desfazer / Refazer | Botões na barra. O histórico vale enquanto o app está aberto. |
 | ⋮ | Fundo do caderno (liso, o padrão; pontos, linhas ou quadriculado), Centralizar, **Limpar caderno…** (apaga todos os traços e imagens depois de confirmar; o Desfazer traz de volta), Ajustes. |
 
 **Imagens e PDFs:**
 - **Segurar o dedo parado 0,5 s** sobre uma imagem ou página de PDF seleciona ela (o tablet vibra) e o mesmo dedo já arrasta. Daí em diante funciona como o Selecionar.
-- Tudo é desenhado na ordem em que entrou: **o que vem depois fica por cima**, seja traço, marca-texto, imagem ou PDF. Para escrever sobre uma imagem, basta escrever depois de inseri-la.
+- Dentro de uma camada, tudo é desenhado na ordem em que entrou: **o que vem depois fica por cima**, seja traço, marca-texto, imagem ou PDF. Para escrever sobre uma imagem, basta escrever depois de inseri-la (ou numa camada acima da dela).
 - A borracha não apaga imagens. Para tirar uma, selecione e use **Apagar**.
 - Fotos grandes e PDFs carregam em dois níveis: uma versão leve da imagem inteira e, ao parar o zoom, só a parte visível na resolução da tela. Por isso o PDF fica nítido em qualquer zoom.
 
@@ -68,6 +68,21 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 - O **Voltar** do Android volta ao caderno e ao lugar de onde o link foi seguido, um passo por vez.
 - O cartão mostra o nome atual do destino; renomear o caderno ou a pasta atualiza o cartão. Se o destino for para a Lixeira ou for apagado, o cartão fica cinza e não abre.
 - Como as imagens: segurar o dedo 0,5 s seleciona o cartão (mover, redimensionar, girar, apagar, duplicar), a borracha não apaga e o que vier depois fica por cima. Uma imagem por cima tapa o link; traços por cima não.
+
+**Camadas:**
+- O painel de camadas é um cartão flutuante no canto de cima à direita, por cima do canvas (à esquerda da barra, quando ela é a coluna da direita). **Arrastado para a direita**, ele recua e deixa só uma alcinha na borda; **tocar na alcinha** ou **puxar o dedo da borda direita**, perto dela, traz de volta. Fica como foi deixado.
+- Tudo está numa camada: traços, imagens, PDFs, visualizadores e links. A camada de cima no painel é desenhada por cima. Um caderno de antes das camadas abre com tudo na **Camada 1**.
+- Cada camada tem a miniatura do que aparece na tela nela, o **olho** e o **cadeado**. O cartão tracejado com **+**, embaixo das camadas, cria uma camada logo acima da ativa, que já fica ativa.
+- **Tocar no cartão** torna a camada ativa (fica destacada). O que se desenha, insere ou cola entra nela.
+- **Dedo segurando o cartão** o arrasta para mudar a ordem.
+- **Caneta segurando o cartão** abre o menu da camada (por enquanto, **Apagar camada**).
+- **Olho:** com o dedo, oculta e mostra; com a **caneta**, abre o deslizador de **opacidade** ao lado (de 5 em 5%, muda na hora). A pupila do olho fica mais clara conforme a opacidade. A camada é composta inteira, então traços que se cruzam não escurecem no cruzamento.
+- **Cadeado:** trava a camada; ela continua visível, mas não aceita desenho, borracha nem seleção (tentar avisa).
+- A **borracha**, o **Selecionar** e o segurar o dedo numa imagem só pegam o que está na camada ativa.
+- **Apagar camada** pergunta antes, se ela tiver algo, e leva tudo o que está nela. O Desfazer traz a camada e o conteúdo de volta. A última camada não se apaga.
+- Criar e apagar camadas e levar a seleção para outra camada entram no Desfazer; reordenar, ocultar, travar e a opacidade não (como o fundo do caderno). Tudo isso fica gravado no caderno e vai para a cópia no PC; qual é a camada ativa fica só no tablet, por caderno.
+- Um visualizador de PDF leva as páginas com ele: ocultar a camada dele esconde também o que está nas páginas, mesmo que esteja em outra camada.
+- Enquanto se escreve, o traço em andamento aparece por cima de tudo e sem a opacidade da camada; ao soltar, vai para o lugar dele.
 
 **Botões da caneta** (clique = soltar em menos de 0,35 s). O padrão:
 - **De baixo:** clique liga e desliga a borracha; segurado, passa ao próximo pincel (Caneta → Marca-texto → Lápis → Caneta), cada um na variante usada por último (ex.: Caneta como marcador).
@@ -102,6 +117,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `Geometria`: retângulos, transformação afim e distâncias.
   - `IndiceEspacial`: grade de células.
   - `Cena`: mescla dos registros por elemento.
+  - `Camadas`: a camada montada dos registros `Meta` e a ordem de desenho (`ChaveDesenho`).
   - `Editor`: edições e desfazer.
   - `Borracha` e `Laco`.
   - `Selecao`: as alças.
@@ -122,7 +138,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `MotorSinc`: uma sincronização de cada vez no processo. `ControleSinc`: quando sincronizar. `TarefaSinc`: tenta de novo mais tarde.
 - `tela/`: Views do Android.
   - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
-  - `CamadaTracos`: desenho por blocos com `RenderNode` e culling.
+  - `CamadaTracos`: desenho por blocos com `RenderNode` e culling, cada camada com a opacidade dela, e as miniaturas do painel de camadas.
   - `Tinta`: conversão para o Jetpack Ink.
   - `DesenhoLink`: o cartão de um link. `DesenhoVisor`: a faixa ‹ n / N › do visualizador de PDF.
   - `NivelImagem` (testado na JVM): que resolução carregar de cada imagem. `CacheImagens`: carrega em segundo plano (`BitmapRegionDecoder` e `PdfRenderer`) e descarta o que está longe.
@@ -131,6 +147,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - Anel e roda de cores (`AnelDeCoresView`, com a geometria em `GeometriaAnel`).
   - `EstadoApp`: ferramentas e preferências. `SecaoCopiaPc`: a seção Cópia no PC dos ajustes.
   - Gaveta da árvore em Compose (`GavetaArvore`) e datas (`Datas`).
+  - `PainelCamadas`: o painel de camadas, cartão flutuante em Compose por cima do canvas (separa caneta e dedo nos gestos).
   - `HistoricoVisitas` (testado na JVM): para onde o Voltar leva depois de seguir links. `FaixaEscolherLugar`: a faixa do Ligar aqui. `DialogosLink`: os diálogos do Inserir → Link…. `DialogoPagina`: o "Ir para a página" do visualizador.
 - O canvas é uma View comum direto na janela, sem `AndroidView` do Compose, para a caneta chegar sem atraso. O traço em andamento é desenhado em front-buffer pelo `InProgressStrokesView`.
 

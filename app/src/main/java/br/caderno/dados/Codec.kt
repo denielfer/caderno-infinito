@@ -1,6 +1,7 @@
 package br.caderno.dados
 
 import br.caderno.modelo.Afim
+import br.caderno.modelo.Camadas
 import br.caderno.modelo.Dono
 import br.caderno.modelo.Entradas
 import br.caderno.modelo.Estilo
@@ -31,6 +32,7 @@ object Codec {
     const val TIPO_LINK = 5
     const val TIPO_VISOR = 6
     const val TIPO_NA_PAGINA = 7
+    const val TIPO_NA_CAMADA = 8
 
     /** Mais páginas que isso num visualizador é arquivo estragado. */
     const val MAX_PAGINAS = 100_000
@@ -76,6 +78,9 @@ object Codec {
                 s.u8(TIPO_NA_PAGINA); versao(s, r.versao); id(s, r.id)
                 val d = r.dono
                 if (d == null) s.u8(0) else { s.u8(1); id(s, d.visor); s.var64(d.pagina.toLong()) }
+            }
+            is Registro.NaCamada -> {
+                s.u8(TIPO_NA_CAMADA); versao(s, r.versao); id(s, r.id); s.texto(r.camada)
             }
             is Registro.Altera -> {
                 s.u8(TIPO_ALTERA); versao(s, r.versao); id(s, r.id)
@@ -143,6 +148,12 @@ object Codec {
                     else -> throw FormatoInvalido("dono $tem")
                 }
                 Registro.NaPagina(id, v, dono)
+            }
+            TIPO_NA_CAMADA -> {
+                val v = versao(e); val id = id(e)
+                val camada = e.texto()
+                if (!Camadas.idValido(camada)) throw FormatoInvalido("camada $camada")
+                Registro.NaCamada(id, v, camada)
             }
             TIPO_ALTERA -> {
                 val v = versao(e); val id = id(e)

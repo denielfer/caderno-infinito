@@ -2,7 +2,8 @@ package br.caderno.modelo
 
 /**
  * Um passo desfazível: as propriedades de um elemento antes e depois e, se [mudaDono], também a
- * página de visualizador a que ele pertence ([donoAntes] -> [donoDepois]).
+ * página de visualizador a que ele pertence ([donoAntes] -> [donoDepois]); se [mudaCamada], a
+ * camada ([camadaAntes] -> [camadaDepois]).
  */
 data class Passo(
     val id: IdElemento,
@@ -11,7 +12,13 @@ data class Passo(
     val mudaDono: Boolean = false,
     val donoAntes: Dono? = null,
     val donoDepois: Dono? = null,
+    val mudaCamada: Boolean = false,
+    val camadaAntes: String = Camadas.BASE,
+    val camadaDepois: String = Camadas.BASE,
 )
+
+/** Um valor do caderno (Meta) antes e depois, para desfazer (ex.: uma camada apagada). */
+data class PassoMeta(val chave: String, val antes: String, val depois: String)
 
 /**
  * Imagem a criar: [largura] x [altura] nas coordenadas locais, posta no mundo por [transformacao];
@@ -26,7 +33,7 @@ data class NovaImagem(
 )
 
 /** Uma ação do usuário (um traço, uma passada de borracha, um arrasto da seleção). */
-class Comando(val passos: List<Passo>)
+class Comando(val passos: List<Passo>, val metas: List<PassoMeta> = emptyList())
 
 /**
  * Toda edição passa por aqui: cria os registros, aplica na [Cena], manda gravar e guarda o
@@ -45,6 +52,12 @@ class Editor(
 
     /** Chamado quando podeDesfazer/podeRefazer podem ter mudado. */
     var aoMudarHistorico: () -> Unit = {}
+
+    /** Chamado quando as camadas (ou quem está nelas) mudaram. */
+    var aoMudarCamadas: () -> Unit = {}
+
+    /** A camada em que entra o que for criado e a única que a borracha e o laço alcançam. */
+    var camadaAtiva: String = Camadas.BASE
 
     val podeDesfazer get() = pilhaDesfazer.isNotEmpty()
     val podeRefazer get() = pilhaRefazer.isNotEmpty()
@@ -69,7 +82,7 @@ class Editor(
         dono: Dono? = null,
     ): IdElemento {
         val r = criar(estilo, entradas, transformacao, z, estilo.cor)
-        executar(comDono(listOf(r to dono)))
+        executar(comDono(listOf(r to dono), camadaAtiva))
         registrar(listOf(Passo(r.id, r.props.copy(apagado = true), r.props)))
         return r.id
     }
@@ -84,7 +97,7 @@ class Editor(
             anexo = anexo, paginasPt = paginasPt, largura = largura, altura = altura,
             props = Props(transformacao = transformacao, cor = 0),
         )
-        executar(listOf(r))
+        executar(comDono(listOf(r to null), camadaAtiva))
         registrar(listOf(Passo(r.id, r.props.copy(apagado = true), r.props)))
         return r.id
     }
@@ -109,7 +122,7 @@ class Editor(
                 props = Props(transformacao = n.transformacao, cor = 0),
             ) to n.dono
         }
-        executar(comDono(registros))
+        executar(comDono(registros, camadaAtiva))
         val criados = registros.map { it.first }
         registrar(criados.map { Passo(it.id, it.props.copy(apagado = true), it.props) })
         return criados.map { it.id }
@@ -122,7 +135,7 @@ class Editor(
             destino = destino.codificar(), largura = largura, altura = altura,
             props = Props(transformacao = transformacao, cor = 0),
         )
-        executar(comDono(listOf(r to dono)))
+        executar(comDono(listOf(r to dono), camadaAtiva))
         registrar(listOf(Passo(r.id, r.props.copy(apagado = true), r.props)))
         return r.id
     }
@@ -145,18 +158,20 @@ class Editor(
     }
 
     /**
-     * Borracha parcial num ponto do mundo: os traços tocados viram pedaços.
-     * Devolve quantos traços mudaram.
+     * Borracha parcial num ponto do mundo: os traços tocados viram pedaços (na mesma camada).
+     * Com [camada], só os traços dela. Devolve quantos traços mudaram.
      */
-    fun apagarParcial(x: Float, y: Float, raio: Float): Int {
+    fun apagarParcial(x: Float, y: Float, raio: Float, camada: String? = null): Int {
         val ids = cena.indice.consultar(Retangulo.centrado(x, y, raio))
         var mudaram = 0
         for (id in ids.sorted()) {
             val t = cena.traco(id) ?: continue
+            if (camada != null && cena.camadaDe(id) != camada) continue
             // O que é de uma página só se apaga onde se vê (dentro dela).
             if (!cena.cortePermite(t, x, y)) continue
             val pedacos = Borracha.cortar(t, x, y, raio) ?: continue
             val dono = cena.dono(id)
+            val camadaDoTraco = cena.camadaDe(id)
             mudaram++
             val passos = ArrayList<Passo>()
             val registros = ArrayList<Registro>()
@@ -166,6 +181,7 @@ class Editor(
                 val r = criar(t.estilo, p, t.props.transformacao, t.z, t.props.cor)
                 registros += r
                 if (dono != null) registros += Registro.NaPagina(r.id, cena.novaVersao(), dono)
+                if (camadaDoTraco != Camadas.BASE) registros += Registro.NaCamada(r.id, cena.novaVersao(), camadaDoTraco)
                 passos += Passo(r.id, r.props.copy(apagado = true), r.props)
             }
             executar(registros)
@@ -219,7 +235,7 @@ class Editor(
     fun duplicar(ids: Collection<IdElemento>, delta: Afim): List<IdElemento> {
         val pedidos = ids.toSet()
         val originais = comFilhosDosVisores(ids).mapNotNull { cena.elemento(it)?.takeIf { t -> t.visivel } }
-            .sortedBy { it.chaveOrdem }
+            .sortedBy { cena.chaveDesenho(it) }
         // Visualizadores primeiro (os filhos precisam do id novo do visualizador).
         val novoVisor = HashMap<IdElemento, IdElemento>()
         for (t in originais) if (t is Visor) novoVisor[t.id] = cena.novoId()
@@ -250,6 +266,8 @@ class Editor(
                 val p = cena.paginaAtual(t)
                 if (p != 0) paginasAbertas += Registro.Meta(Visor.chavePagina(id), p.toString(), cena.novaVersao())
             }
+            val camada = cena.camadaDe(t.id)
+            if (camada != Camadas.BASE) registros += Registro.NaCamada(id, cena.novaVersao(), camada)
             val d = cena.dono(t.id) ?: return@forEachIndexed
             registros += Registro.NaPagina(id, cena.novaVersao(), d.copy(visor = novoVisor[d.visor] ?: d.visor))
         }
@@ -269,7 +287,7 @@ class Editor(
     fun desfazer(): List<IdElemento>? {
         fecharGrupo()
         val c = pilhaDesfazer.removeLastOrNull() ?: return null
-        aplicarPassos(c.passos.asReversed(), depois = false)
+        aplicarPassos(c.passos.asReversed(), depois = false, metas = c.metas.asReversed())
         pilhaRefazer.addLast(c)
         aoMudarHistorico()
         return c.passos.map { it.id }
@@ -278,7 +296,7 @@ class Editor(
     fun refazer(): List<IdElemento>? {
         fecharGrupo()
         val c = pilhaRefazer.removeLastOrNull() ?: return null
-        aplicarPassos(c.passos, depois = true)
+        aplicarPassos(c.passos, depois = true, metas = c.metas)
         pilhaDesfazer.addLast(c)
         aoMudarHistorico()
         return c.passos.map { it.id }
@@ -293,22 +311,30 @@ class Editor(
         props = Props(transformacao = tr, cor = cor),
     )
 
-    private fun aplicarPassos(passos: List<Passo>, depois: Boolean) {
-        if (passos.isEmpty()) return
-        val registros = ArrayList<Registro>(passos.size)
+    private fun aplicarPassos(passos: List<Passo>, depois: Boolean, metas: List<PassoMeta> = emptyList()) {
+        if (passos.isEmpty() && metas.isEmpty()) return
+        val registros = ArrayList<Registro>(passos.size + metas.size)
+        // Ao refazer, a camada volta a existir antes do que é dela; ao desfazer, some depois.
+        if (depois) for (m in metas) registros += Registro.Meta(m.chave, m.depois, cena.novaVersao())
         for (p in passos) {
             registros += Registro.Altera(p.id, cena.novaVersao(), if (depois) p.depois else p.antes)
             if (p.mudaDono) registros += Registro.NaPagina(p.id, cena.novaVersao(), if (depois) p.donoDepois else p.donoAntes)
+            if (p.mudaCamada) registros += Registro.NaCamada(p.id, cena.novaVersao(), if (depois) p.camadaDepois else p.camadaAntes)
         }
+        if (!depois) for (m in metas) registros += Registro.Meta(m.chave, m.antes, cena.novaVersao())
         executar(registros)
     }
 
-    /** Cada registro de criação seguido do registro da página dona dele, quando tem. */
-    private fun comDono(criacoes: List<Pair<Registro, Dono?>>): List<Registro> {
-        val saida = ArrayList<Registro>(criacoes.size * 2)
+    /**
+     * Cada registro de criação seguido do registro da página dona dele, quando tem, e do da
+     * [camada] (a base não precisa de registro).
+     */
+    private fun comDono(criacoes: List<Pair<Registro, Dono?>>, camada: String): List<Registro> {
+        val saida = ArrayList<Registro>(criacoes.size * 3)
         for ((r, d) in criacoes) {
             saida += r
             if (d != null) saida += Registro.NaPagina(idDe(r), cena.novaVersao(), d)
+            if (camada != Camadas.BASE) saida += Registro.NaCamada(idDe(r), cena.novaVersao(), camada)
         }
         return saida
     }
@@ -320,20 +346,112 @@ class Editor(
         is Registro.CriaVisor -> r.id
         is Registro.Altera -> r.id
         is Registro.NaPagina -> r.id
+        is Registro.NaCamada -> r.id
         is Registro.Meta -> error("Meta não tem id")
     }
 
     private fun executar(registros: List<Registro>) {
         if (registros.isEmpty()) return
+        val versaoCamadas = cena.versaoCamadas
         val alteracoes = cena.aplicarTodos(registros)
         gravar(registros)
         if (alteracoes.isNotEmpty()) aoMudar(alteracoes)
+        if (cena.versaoCamadas != versaoCamadas) aoMudarCamadas()
     }
 
     private fun registrar(passos: List<Passo>) {
         if (passos.isEmpty()) return
         val g = grupo
         if (g != null) g += passos else empilhar(Comando(passos))
+    }
+
+    // ------------------------------------------------------------------ camadas
+
+    /**
+     * Cria uma camada logo acima de [acimaDe] (ou no topo), num passo de desfazer, e a deixa
+     * ativa. Devolve o id dela.
+     */
+    fun criarCamada(nome: String? = null, acimaDe: String? = camadaAtiva): String {
+        fecharGrupo()
+        val lista = cena.camadas
+        val i = lista.indexOfFirst { it.id == acimaDe }.takeIf { it >= 0 } ?: (lista.size - 1)
+        val ordem = Camadas.ordemEntre(lista.getOrNull(i)?.ordem, lista.getOrNull(i + 1)?.ordem)
+        val id = cena.novoId().toString()
+        val nomeFinal = nome?.trim()?.takeIf { it.isNotEmpty() } ?: Camadas.nomeNovo(lista.map { it.nome })
+        executar(listOf(
+            Registro.Meta(Camadas.chave(id, Camadas.NOME), nomeFinal, cena.novaVersao()),
+            Registro.Meta(Camadas.chave(id, Camadas.ORDEM), ordem.toString(), cena.novaVersao()),
+        ))
+        // Desfazer a criação = apagar a camada (vazia).
+        empilhar(Comando(emptyList(), listOf(PassoMeta(Camadas.chave(id, Camadas.APAGADA), "1", "0"))))
+        camadaAtiva = id
+        if (precisaRenumerar()) renumerar()
+        return id
+    }
+
+    /**
+     * Apaga a camada [id] e tudo o que é dela, num passo de desfazer (o desfazer traz tudo de
+     * volta). Não apaga a última camada. Devolve quantos elementos foram apagados, ou -1 se não apagou.
+     */
+    fun apagarCamada(id: String): Int {
+        if (cena.camada(id) == null || cena.camadas.size <= 1) return -1
+        fecharGrupo()
+        val passos = cena.elementosDaCamada(id).map { Passo(it.id, it.props, it.props.copy(apagado = true)) }
+        val metas = listOf(PassoMeta(Camadas.chave(id, Camadas.APAGADA), "0", "1"))
+        aplicarPassos(passos, depois = true, metas = metas)
+        empilhar(Comando(passos, metas))
+        if (camadaAtiva == id) camadaAtiva = cena.camadaValida(null)
+        return passos.size
+    }
+
+    /** Quantos elementos (não apagados) a camada [id] tem. */
+    fun quantosNaCamada(id: String) = cena.elementosDaCamada(id).size
+
+    /** Leva os elementos [ids] para a camada [camada], num passo de desfazer. */
+    fun moverParaCamada(ids: Collection<IdElemento>, camada: String) {
+        if (cena.camada(camada) == null) return
+        val passos = ids.mapNotNull { id ->
+            val t = cena.elemento(id)?.takeIf { it.visivel } ?: return@mapNotNull null
+            val antes = cena.camadaDe(id)
+            if (antes == camada) null
+            else Passo(id, t.props, t.props, mudaCamada = true, camadaAntes = antes, camadaDepois = camada)
+        }
+        aplicarPassos(passos, depois = true)
+        registrar(passos)
+    }
+
+    fun renomearCamada(id: String, nome: String) {
+        val n = nome.trim()
+        if (n.isEmpty()) return
+        definirMeta(Camadas.chave(id, Camadas.NOME), n)
+    }
+
+    fun definirOculta(id: String, oculta: Boolean) = definirMeta(Camadas.chave(id, Camadas.OCULTA), if (oculta) "1" else "0")
+
+    fun definirTravada(id: String, travada: Boolean) = definirMeta(Camadas.chave(id, Camadas.TRAVADA), if (travada) "1" else "0")
+
+    fun definirOpacidade(id: String, opacidade: Float) =
+        definirMeta(Camadas.chave(id, Camadas.OPACIDADE), ((opacidade.coerceIn(0f, 1f) * 100f).toInt() / 100f).toString())
+
+    /** Põe a camada [id] na posição [posicao] da lista de baixo para cima (0 = embaixo de todas). */
+    fun reordenarCamada(id: String, posicao: Int) {
+        val outras = cena.camadas.filter { it.id != id }
+        if (outras.size == cena.camadas.size) return
+        val p = posicao.coerceIn(0, outras.size)
+        val ordem = Camadas.ordemEntre(outras.getOrNull(p - 1)?.ordem, outras.getOrNull(p)?.ordem)
+        definirMeta(Camadas.chave(id, Camadas.ORDEM), ordem.toString())
+        if (precisaRenumerar()) renumerar()
+    }
+
+    /** Duas camadas vizinhas com ordens quase iguais (muitas inserções no mesmo lugar). */
+    private fun precisaRenumerar(): Boolean =
+        cena.camadas.zipWithNext().any { (a, b) -> b.ordem - a.ordem < 1e-6 }
+
+    private fun renumerar() {
+        val registros = cena.camadas.mapIndexed { i, c ->
+            Registro.Meta(Camadas.chave(c.id, Camadas.ORDEM), i.toDouble().toString(), cena.novaVersao())
+        }
+        executar(registros)
     }
 
     private fun empilhar(c: Comando) {
