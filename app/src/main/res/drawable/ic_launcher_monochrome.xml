@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Folha do caderno dentro da zona segura (28..80) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M37,33 L63,33 Q67,33 67,37 L67,71 Q67,75 63,75 L37,75 Q33,75 33,71 L33,37 Q33,33 37,33 Z" />
+    <!-- Símbolo de infinito desenhado no papel -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M50,54 C46,48.5 39,48.5 39,54 C39,59.5 46,59.5 50,54 C54,48.5 61,48.5 61,54 C61,59.5 54,59.5 50,54" />
+    <!-- Caneta stylus inclinada à direita -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M73.5,35.5 L77.5,39.5 L64.5,58.5 L59.5,60.5 L60.5,55.5 Z" />
+</vector>

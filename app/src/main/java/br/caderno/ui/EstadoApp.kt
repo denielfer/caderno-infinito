@@ -30,6 +30,39 @@ enum class Fundo(val codigo: String, val rotulo: String) {
     }
 }
 
+enum class EstiloVisual(val rotulo: String, val subtitulo: String) {
+    ESTUDIO("Estúdio", "Minimalista e suave, inspirado em papelaria moderna"),
+    MATERIAL_YOU("Material You", "Expressivo, cores dinâmicas e superfícies tonais"),
+    TECNICO("Técnico", "Compacto, bordas precisas e alto contraste"),
+}
+
+enum class ModoTema(val rotulo: String) {
+    SISTEMA("Sistema"),
+    CLARO("Claro"),
+    ESCURO("Escuro"),
+}
+
+/** Cor base do papel do caderno; [codigo] é o valor gravado no caderno (registro Meta "papel"). */
+enum class PapelFundo(
+    val codigo: String,
+    val rotulo: String,
+    val corPapel: Int,
+    val corPonto: Int,
+    val corLinha: Int,
+    val escuro: Boolean,
+) {
+    BRANCO("branco", "Branco", 0xFFFFFFFF.toInt(), 0xFFCBD2D9.toInt(), 0xFFE3E8EF.toInt(), false),
+    CREME("creme", "Creme", 0xFFFAF6EE.toInt(), 0xFFD0C5B4.toInt(), 0xFFE7DFCF.toInt(), false),
+    CINZA("cinza", "Cinza suave", 0xFFF3F4F6.toInt(), 0xFFC4CBD3.toInt(), 0xFFDCE1E7.toInt(), false),
+    GRAFITE("grafite", "Grafite", 0xFF1A1C20.toInt(), 0xFF3E4552.toInt(), 0xFF2B303A.toInt(), true);
+
+    companion object {
+        fun doCodigo(c: String?): PapelFundo = entries.firstOrNull { it.codigo == c } ?: BRANCO
+    }
+}
+
+data class PdfPendente(val uri: android.net.Uri, val titulo: String?)
+
 /** O que a barra pede ao canvas. */
 interface AcoesCanvas {
     /** Abre a gaveta com a árvore de pastas e cadernos. */
@@ -38,6 +71,7 @@ interface AcoesCanvas {
     fun refazer()
     fun centralizar()
     fun definirFundo(fundo: Fundo)
+    fun definirPapel(papel: PapelFundo)
 
     /** Elementos visíveis (traços e imagens) no caderno aberto (para a confirmação de limpar). */
     fun quantidadeTracos(): Int
@@ -121,10 +155,26 @@ class EstadoApp(private val prefs: SharedPreferences) {
     var diagnostico by mutableStateOf(prefs.getBoolean("diagnostico", false))
         private set
 
+    var estiloVisual by mutableStateOf(
+        EstiloVisual.entries.firstOrNull { it.name == prefs.getString("estilo_visual", null) } ?: EstiloVisual.ESTUDIO,
+    )
+        private set
+
+    var modoTema by mutableStateOf(
+        ModoTema.entries.firstOrNull { it.name == prefs.getString("modo_tema", null) } ?: ModoTema.SISTEMA,
+    )
+        private set
+
     // --- Estado de execução (não persiste) ---
     var podeDesfazer by mutableStateOf(false)
     var podeRefazer by mutableStateOf(false)
     var fundo by mutableStateOf(Fundo.LISO)
+    var papel by mutableStateOf(PapelFundo.BRANCO)
+    var modoFoco by mutableStateOf(false)
+    var zoomPorcento by mutableStateOf(100)
+    var ultimoZoomMs by mutableStateOf(0L)
+    var nomeCadernoAtual by mutableStateOf("Meu caderno")
+    var pdfPendente by mutableStateOf<PdfPendente?>(null)
     var textoDiagnostico by mutableStateOf("")
 
     /** Última ferramenta de desenho (caneta) ou de apagar, para o botão da caneta alternar. */
@@ -210,6 +260,16 @@ class EstadoApp(private val prefs: SharedPreferences) {
     fun escolherDiagnostico(v: Boolean) {
         diagnostico = v
         prefs.edit().putBoolean("diagnostico", v).apply()
+    }
+
+    fun escolherEstiloVisual(e: EstiloVisual) {
+        estiloVisual = e
+        prefs.edit().putString("estilo_visual", e.name).apply()
+    }
+
+    fun escolherModoTema(m: ModoTema) {
+        modoTema = m
+        prefs.edit().putString("modo_tema", m.name).apply()
     }
 
     private fun lerTamanhos(p: TipoPincel): List<Float> {
