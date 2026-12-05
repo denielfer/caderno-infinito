@@ -330,10 +330,10 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         val cortou = v != null
         if (v != null) {
             canvas.save()
-            caminhoPagina(v, c.dono(el.id)!!.pagina)
-            if (extraMundo != null && v.id in ocultos) corte.transform(extraMundo)
-            corte.transform(mundoParaTela)
-            canvas.clipPath(corte)
+            val k = v.cantosPagina(c.dono(el.id)!!.pagina)
+            if (extraMundo != null && v.id in ocultos) extraMundo.mapPoints(k)
+            mundoParaTela.mapPoints(k)
+            recortar(canvas, k, corte)
         }
         when (el) {
             is Traco -> desenharTraco(canvas, el, extraMundo)
@@ -353,15 +353,6 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             }
         }
         if (cortou) canvas.restore()
-    }
-
-    /** [corte] = a página [pagina] de [v], no mundo. */
-    private fun caminhoPagina(v: Visor, pagina: Int) {
-        val k = v.cantosPagina(pagina)
-        corte.reset()
-        corte.moveTo(k[0], k[1])
-        for (j in 1 until 4) corte.lineTo(k[2 * j], k[2 * j + 1])
-        corte.close()
     }
 
     /** A página aberta de [v] como imagem, posta no mundo onde ela aparece. */
@@ -810,8 +801,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             return
         }
         canvas.save()
-        caminhoPagina(v, cena!!.dono(el.id)!!.pagina)
-        canvas.clipPath(corte)
+        recortar(canvas, v.cantosPagina(cena!!.dono(el.id)!!.pagina), corte)
         desenharSemCorte(canvas, el)
         canvas.restore()
     }

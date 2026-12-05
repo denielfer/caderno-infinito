@@ -7,7 +7,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -56,6 +55,7 @@ import br.caderno.modelo.Link
 import br.caderno.modelo.Visor
 import br.caderno.modelo.ZonaVisor
 import br.caderno.modelo.Posicionamento
+import br.caderno.modelo.Geo
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Selecao
 import br.caderno.modelo.TipoPincel
@@ -1300,13 +1300,18 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         private var raioMenu = 22f * densidade
         private var raioCard = 20f * densidade
 
+        // Contorno tracejado desenhado traço a traço (ver Geo.tracejar): sem DashPathEffect.
         private val tracejado = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; color = corAcento; strokeWidth = 1.75f * densidade
-            pathEffect = DashPathEffect(floatArrayOf(6f * densidade, 4f * densidade), 0f)
         }
-        private val preenchSelecao = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Sem antisserrilhado de propósito: um caminho grande e côncavo (o laço) com AA vira uma
+        // máscara de software na GPU a cada quadro; com alfa 0x14 a borda serrilhada não aparece.
+        private val preenchSelecao = Paint().apply {
             style = Paint.Style.FILL; color = (corAcento and 0x00FFFFFF) or (0x14 shl 24)
         }
+        private var faseTracejado = 0f
+        private var contorno = FloatArray(64)
+        private val tracos = FloatArray(4 * 4000)
         private val preenchAlcaSombra = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = corSuperficie
@@ -1407,8 +1412,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 if (passo != ultimoPassoTracejado) {
                     ultimoPassoTracejado = passo
                     val periodo = 10f * densidade
-                    val fase = (agora % 700L) / 700f * periodo
-                    tracejado.pathEffect = DashPathEffect(floatArrayOf(6f * densidade, 4f * densidade), -fase)
+                    faseTracejado = -(agora % 700L) / 700f * periodo
                 }
             }
             desenharLaco(canvas)
@@ -1514,7 +1518,22 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             }
             caminho.close()
             canvas.drawPath(caminho, preenchSelecao)
-            canvas.drawPath(caminho, tracejado)
+            val n = pontosLaco.size / 2
+            if (contorno.size < 2 * n) contorno = FloatArray(2 * n + 64)
+            for (j in 0 until n) {
+                contorno[2 * j] = viewport.paraTelaX(pontosLaco[2 * j])
+                contorno[2 * j + 1] = viewport.paraTelaY(pontosLaco[2 * j + 1])
+            }
+            desenharTracejado(canvas, n)
+        }
+
+        /** Os [n] primeiros pontos de [contorno] (tela), fechados, em tracejado animado. */
+        private fun desenharTracejado(canvas: Canvas, n: Int) {
+            val m = tracejado.strokeWidth
+            val limite = Retangulo(-m, -m, width + m, height + m)
+            val k = Geo.tracejar(contorno, n, true, 6f * densidade, 4f * densidade, faseTracejado, limite, tracos)
+            // Um drawLine por traço: a GPU faz cada um como um retângulo, sem máscara de caminho.
+            for (i in 0 until k) canvas.drawLine(tracos[4 * i], tracos[4 * i + 1], tracos[4 * i + 2], tracos[4 * i + 3], tracejado)
         }
 
         private fun desenharSelecao(canvas: Canvas, sel: Selecao, agora: Long) {
@@ -1532,7 +1551,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             for (j in 1 until 4) caminho.lineTo(viewport.paraTelaX(k[2 * j]), viewport.paraTelaY(k[2 * j + 1]))
             caminho.close()
             canvas.drawPath(caminho, preenchSelecao)
-            canvas.drawPath(caminho, tracejado)
+            for (j in 0 until 8) contorno[j] = if (j % 2 == 0) viewport.paraTelaX(k[j]) else viewport.paraTelaY(k[j])
+            desenharTracejado(canvas, 4)
 
             val raio = 7.5f * densidade
             for (j in 0 until 4) {

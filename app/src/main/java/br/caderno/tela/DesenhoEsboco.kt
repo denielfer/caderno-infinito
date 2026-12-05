@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import br.caderno.modelo.Afim
 import br.caderno.modelo.Esboco
+import br.caderno.modelo.Geo
 import kotlin.math.max
 
 /**
@@ -39,6 +40,24 @@ sealed class ItemEsboco(
         camada: String, tr: Afim, corte: FloatArray?,
         val largura: Float, val altura: Float, val fundo: Int, val borda: Int,
     ) : ItemEsboco(camada, tr, corte)
+}
+
+/**
+ * Recorta [canvas] no quadrilátero de cantos [k] (nas coordenadas do canvas). Página sem rotação
+ * vira clipRect: um clipPath gera uma máscara de software na GPU para cada elemento recortado.
+ * [caminho] é reaproveitado para o caso girado.
+ */
+fun recortar(canvas: Canvas, k: FloatArray, caminho: Path) {
+    val r = Geo.retanguloAlinhado(k)
+    if (r != null) {
+        canvas.clipRect(r.esq, r.topo, r.dir, r.base)
+        return
+    }
+    caminho.rewind()
+    caminho.moveTo(k[0], k[1])
+    for (j in 1 until 4) caminho.lineTo(k[2 * j], k[2 * j + 1])
+    caminho.close()
+    canvas.clipPath(caminho)
 }
 
 /**
@@ -88,13 +107,7 @@ class DesenhoEsboco {
 
     private fun desenharItem(canvas: Canvas, it: ItemEsboco, px: Float) {
         val salvo = canvas.save()
-        it.corte?.let { k ->
-            corte.reset()
-            corte.moveTo(k[0], k[1])
-            for (j in 1 until 4) corte.lineTo(k[2 * j], k[2 * j + 1])
-            corte.close()
-            canvas.clipPath(corte)
-        }
+        it.corte?.let { k -> recortar(canvas, k, corte) }
         val tr = it.tr
         if (!tr.identidade) {
             matriz.setValues(floatArrayOf(tr.a, tr.c, tr.e, tr.b, tr.d, tr.f, 0f, 0f, 1f))
