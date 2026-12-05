@@ -65,6 +65,18 @@ class Editor(
         return registros.map { it.id }
     }
 
+    /** Cria um link (cartão) para [destino] por cima de tudo, num passo de desfazer. */
+    fun adicionarLink(destino: Destino, largura: Float, altura: Float, transformacao: Afim): IdElemento {
+        val r = Registro.CriaLink(
+            id = cena.novoId(), versao = cena.novaVersao(), z = cena.novoZ(),
+            destino = destino.codificar(), largura = largura, altura = altura,
+            props = Props(transformacao = transformacao, cor = 0),
+        )
+        executar(listOf(r))
+        registrar(listOf(Passo(r.id, r.props.copy(apagado = true), r.props)))
+        return r.id
+    }
+
     fun apagar(ids: Collection<IdElemento>) {
         val passos = ids.mapNotNull { id ->
             val t = cena.elemento(id)?.takeIf { it.visivel } ?: return@mapNotNull null
@@ -74,7 +86,7 @@ class Editor(
         registrar(passos)
     }
 
-    /** Apaga todos os elementos visíveis (traços e imagens) num só passo de desfazer. Devolve quantos apagou. */
+    /** Apaga todos os elementos visíveis (traços, imagens e links) num só passo de desfazer. Devolve quantos apagou. */
     fun limparTudo(): Int {
         val ids = cena.todos.filter { it.visivel }.map { it.id }
         if (ids.isEmpty()) return 0
@@ -119,7 +131,7 @@ class Editor(
         registrar(passos)
     }
 
-    /** Troca a cor dos traços (imagens não têm cor); no marca-texto mantém a transparência que ele já tinha. */
+    /** Troca a cor dos traços (imagens e links não têm cor); no marca-texto mantém a transparência que ele já tinha. */
     fun recolorir(ids: Collection<IdElemento>, cor: Int) {
         val passos = ids.mapNotNull { id ->
             val t = cena.traco(id)?.takeIf { it.visivel } ?: return@mapNotNull null
@@ -139,6 +151,10 @@ class Editor(
                 is Traco -> criar(t.estilo, t.entradas, tr, null, t.props.cor).let { Triple(it, it.id, it.props) }
                 is Imagem -> Registro.CriaImagem(
                     cena.novoId(), cena.novaVersao(), cena.novoZ(), t.fonte, t.largura, t.altura,
+                    t.props.copy(transformacao = tr),
+                ).let { Triple(it, it.id, it.props) }
+                is Link -> Registro.CriaLink(
+                    cena.novoId(), cena.novaVersao(), cena.novoZ(), t.destino, t.largura, t.altura,
                     t.props.copy(transformacao = tr),
                 ).let { Triple(it, it.id, it.props) }
             }

@@ -164,14 +164,14 @@ object Laco {
         return cena.indice.consultar(caixa).filter { id ->
             when (val t = cena.elemento(id)) {
                 is Traco -> dentro(t, poligono)
-                is Imagem -> dentro(t, poligono)
+                is Retangular -> dentro(t, poligono)
                 null -> false
             }
         }.sorted()
     }
 
-    /** Imagem: entra se pelo menos metade de uma grade de 5x5 pontos sobre ela cai dentro da volta. */
-    fun dentro(im: Imagem, poligono: FloatArray): Boolean {
+    /** Imagem ou link: entra se pelo menos metade de uma grade de 5x5 pontos sobre ele cai dentro da volta. */
+    fun dentro(im: Retangular, poligono: FloatArray): Boolean {
         val tr = im.props.transformacao
         var dentro = 0
         for (i in 0 until 5) for (j in 0 until 5) {

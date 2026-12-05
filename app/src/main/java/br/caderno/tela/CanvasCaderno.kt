@@ -43,6 +43,9 @@ import br.caderno.modelo.Estilo
 import br.caderno.modelo.IdElemento
 import br.caderno.modelo.Laco
 import br.caderno.modelo.NovaImagem
+import br.caderno.modelo.Destino
+import br.caderno.modelo.Link
+import br.caderno.modelo.Posicionamento
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Selecao
 import br.caderno.modelo.TipoPincel
@@ -232,6 +235,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     fun atualizarVisual(tokens: TokensVisual) {
         sobreposicao.atualizarVisual(tokens)
+        camada.definirAcentoLinks(tokens.acento.toArgb())
     }
 
     fun centralizar() {
@@ -259,6 +263,27 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** O caderno aberto agora (para quem importa em segundo plano conferir que ainda é o mesmo). */
     val sessaoAtual: SessaoCaderno? get() = sessao
+
+    /** Toque rápido do dedo num link (sem seleção aberta). */
+    var aoAbrirLink: (Link) -> Unit = {}
+
+    /** O lugar que está na tela: o centro, no mundo, e o zoom (1 = 100%). */
+    fun lugarAtual() = Destino.Lugar(xMundo(width / 2f), yMundo(height / 2f), viewport.escala / densidade)
+
+    /** Leva a tela até [lugar]: o centro dele no centro da tela, com o zoom dele. */
+    fun irPara(lugar: Destino.Lugar) {
+        val escala = lugar.escala * densidade
+        viewport.definir(escala, width / 2f - lugar.x * escala, height / 2f - lugar.y * escala)
+        atualizarMatrizes()
+    }
+
+    /** Põe um cartão de link para [destino] no meio da tela, já selecionado. */
+    fun inserirLink(destino: Destino) {
+        val ed = editor ?: return
+        val lugar = Posicionamento.link(areaVisivel(), viewport.escala / densidade)
+        val id = ed.adicionarLink(destino, lugar.largura, lugar.altura, lugar.transformacao)
+        selecionar(listOf(id))
+    }
 
     /** Insere imagens num só passo de desfazer; com [selecionarNovas], já ficam selecionadas. */
     fun inserirImagens(novas: List<NovaImagem>, selecionarNovas: Boolean) {
@@ -416,11 +441,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         return true
     }
 
-    /** O dedo ficou parado [SEGURAR_DEDO_MS] sobre uma imagem: seleciona e passa a arrastá-la. */
+    /** O dedo ficou parado [SEGURAR_DEDO_MS] sobre uma imagem ou link: seleciona e passa a arrastá-lo. */
     private fun aoSegurarDedo() {
         if (dedoId < 0 || dedoMexeu || ponteirosNavegacao.size != 1 || acao != Acao.NENHUMA) return
         val ed = editor ?: return
-        val im = ed.cena.imagemEm(xMundo(dedoX), yMundo(dedoY)) ?: return
+        val im = ed.cena.retangularEm(xMundo(dedoX), yMundo(dedoY)) ?: return
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         selecionar(listOf(im.id))
         val sel = selecao ?: return
@@ -622,8 +647,17 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             acaoPorDedo = false
             sobreposicao.invalidate()
         } else if (ponteirosNavegacao.remove(id)) {
-            // Toque rápido de um dedo fora da seleção: encerra a seleção.
-            if (id == dedoId && !dedoMexeu && ponteirosNavegacao.isEmpty() && selecao != null) encerrarSelecao(voltarParaCaneta = true)
+            // Toque rápido de um dedo: com seleção aberta, encerra a seleção; senão, num link, abre.
+            if (id == dedoId && !dedoMexeu && ponteirosNavegacao.isEmpty()) {
+                if (selecao != null) {
+                    encerrarSelecao(voltarParaCaneta = true)
+                } else {
+                    editor?.cena?.linkEm(xMundo(dedoX), yMundo(dedoY))?.let { link ->
+                        cancelarSegurarDedo()
+                        aoAbrirLink(link)
+                    }
+                }
+            }
             if (id == dedoId) cancelarSegurarDedo()
             gesto.reiniciar()
             if (ponteirosNavegacao.isEmpty()) camada.navegando = false
