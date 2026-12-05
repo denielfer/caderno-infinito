@@ -15,6 +15,9 @@ import br.caderno.modelo.ESPESSURA_MIN
 import br.caderno.modelo.Estilo
 import br.caderno.modelo.LAPIS_ESPESSURA_MAX
 import br.caderno.modelo.LAPIS_ESPESSURA_MIN
+import br.caderno.modelo.LAPIS_OPACIDADE_MIN
+import br.caderno.modelo.LAPIS_SEM_PRESSAO_ESPESSURA
+import br.caderno.modelo.LAPIS_SEM_PRESSAO_OPACIDADE
 import br.caderno.modelo.TipoPincel
 
 /**
@@ -45,12 +48,22 @@ object Pinceis {
                 TipoPincel.MARCADOR -> StockBrushes.marker()
                 TipoPincel.MARCA_TEXTO -> StockBrushes.highlighter(SelfOverlap.DISCARD)
                 TipoPincel.LAPIS -> lapis(pressaoMaxima)
+                TipoPincel.LAPIS_SEM_PRESSAO -> BrushFamily(BrushTip(), BrushPaint())
             }
         }
     }
 
-    fun brush(estilo: Estilo, cor: Int): Brush =
-        Brush.createWithColorIntArgb(familia(estilo.tipo, estilo.pressaoMaxima), cor, estilo.tamanho, EPSILON)
+    fun brush(estilo: Estilo, cor: Int): Brush {
+        var tamanho = estilo.tamanho
+        var c = cor
+        if (estilo.tipo == TipoPincel.LAPIS_SEM_PRESSAO) {
+            // O lápis travado a 90%: espessura e opacidade fixas, as do lápis comum nessa pressão.
+            tamanho *= LAPIS_SEM_PRESSAO_ESPESSURA
+            val alfa = Math.round((c ushr 24) * LAPIS_SEM_PRESSAO_OPACIDADE)
+            c = (c and 0x00FFFFFF) or (alfa shl 24)
+        }
+        return Brush.createWithColorIntArgb(familia(estilo.tipo, estilo.pressaoMaxima), c, tamanho, EPSILON)
+    }
 
     /** Caneta com a pressão mapeada para [0, pressaoMaxima], com uma suavização curta (aprovada na fase 0). */
     @OptIn(ExperimentalInkCustomBrushApi::class)
@@ -63,7 +76,7 @@ object Pinceis {
     @OptIn(ExperimentalInkCustomBrushApi::class)
     private fun lapis(pressaoMaxima: Float): BrushFamily {
         val tamanho = comportamento(pressaoMaxima, BrushBehavior.Target.SIZE_MULTIPLIER, LAPIS_ESPESSURA_MIN, LAPIS_ESPESSURA_MAX)
-        val opacidade = comportamento(pressaoMaxima, BrushBehavior.Target.OPACITY_MULTIPLIER, 0.35f, 1f)
+        val opacidade = comportamento(pressaoMaxima, BrushBehavior.Target.OPACITY_MULTIPLIER, LAPIS_OPACIDADE_MIN, 1f)
         return BrushFamily(BrushTip(behaviors = listOf(tamanho, opacidade)), BrushPaint())
     }
 

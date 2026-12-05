@@ -84,7 +84,7 @@ class Selecao(val ids: List<IdElemento>, val caixa: Retangulo) {
         fun de(cena: Cena, ids: List<IdElemento>): Selecao? {
             if (ids.isEmpty()) return null
             var caixa = Retangulo.VAZIO
-            for (id in ids) cena.traco(id)?.takeIf { it.visivel }?.let { caixa = caixa.uniao(it.limitesMundo) }
+            for (id in ids) cena.elemento(id)?.takeIf { it.visivel }?.let { caixa = caixa.uniao(it.limitesMundo) }
             if (caixa.vazio) return null
             return Selecao(ids, caixa)
         }

@@ -10,8 +10,11 @@ import android.graphics.RenderNode
 import android.view.View
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import br.caderno.Viewport
+import br.caderno.dados.Anexos
 import br.caderno.modelo.Cena
+import br.caderno.modelo.Elemento
 import br.caderno.modelo.IdElemento
+import br.caderno.modelo.Imagem
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Traco
 import br.caderno.ui.Fundo
@@ -32,6 +35,12 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         private set
     private var cena: Cena? = null
 
+    /** Chegou bitmap novo de uma imagem (a seleção, desenhada por outra View, também precisa redesenhar). */
+    var aoChegarImagem: () -> Unit = {}
+
+    /** Bitmaps das imagens do caderno aberto; cada sessão tem o seu. */
+    private var imagens = CacheImagens(null, {}, {})
+
     private class Bloco(val node: RenderNode) {
         var sujo = true
         var escalaGravada = 0f
@@ -45,7 +54,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     /** Traços escondidos aqui porque a seleção os desenha por cima enquanto são arrastados. */
     private val ocultos = HashSet<IdElemento>()
 
-    var fundo = Fundo.PONTOS
+    var fundo = Fundo.LISO
         set(v) { field = v; invalidate() }
 
     /** true durante pan/pinça: não regrava blocos por causa do zoom (só no fim do gesto). */
@@ -54,6 +63,8 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             field = v
             if (!v) invalidate()
         }
+
+    fun fechar() = imagens.fechar()
 
     // Diagnóstico
     var blocosDesenhados = 0; private set
@@ -68,9 +79,18 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     }
 
     /** Troca o caderno desenhado; [novaTinta] vem já com as malhas preparadas no carregamento. */
-    fun definirCena(c: Cena?, novaTinta: CacheTinta = CacheTinta()) {
+    fun definirCena(c: Cena?, novaTinta: CacheTinta = CacheTinta(), anexos: Anexos? = null) {
+        imagens.fechar()
         cena = c
         tinta = novaTinta
+        imagens = CacheImagens(
+            anexos,
+            aoChegar = { id ->
+                c?.elemento(id)?.let { invalidarArea(it.limitesMundo) }
+                aoChegarImagem()
+            },
+            aoDescartar = { id -> c?.elemento(id)?.let { descartarArea(it.limitesMundo) } },
+        )
         ocultos.clear()
         for (b in blocos.values) b.node.discardDisplayList()
         blocos.clear()
@@ -94,6 +114,17 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         invalidate()
     }
 
+    /** Como [invalidarArea], mas também solta já as listas gravadas (para liberar bitmaps de imagens). */
+    private fun descartarArea(r: Retangulo) {
+        if (r.vazio) return
+        for (ty in bloco(r.topo)..bloco(r.base)) for (tx in bloco(r.esq)..bloco(r.dir)) {
+            val b = blocos[chave(tx, ty)] ?: continue
+            b.node.discardDisplayList()
+            b.sujo = true
+        }
+        invalidate()
+    }
+
     fun invalidarTudo() {
         for (b in blocos.values) b.sujo = true
         invalidate()
@@ -111,7 +142,28 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
 
     private fun invalidarIds(ids: Collection<IdElemento>) {
         val c = cena ?: return
-        for (id in ids) c.traco(id)?.let { invalidarArea(it.limitesMundo) }
+        for (id in ids) c.elemento(id)?.let { invalidarArea(it.limitesMundo) }
+    }
+
+    /** Desenha um elemento avulso (seleção sendo arrastada) com uma transformação extra no mundo. */
+    fun desenharElemento(canvas: Canvas, el: Elemento, extraMundo: Matrix?) {
+        when (el) {
+            is Traco -> desenharTraco(canvas, el, extraMundo)
+            is Imagem -> {
+                matrizDe(el)
+                if (extraMundo != null) tmp.postConcat(extraMundo)
+                tmp.postConcat(mundoParaTela)
+                canvas.save()
+                canvas.concat(tmp)
+                imagens.desenhar(canvas, el)
+                canvas.restore()
+            }
+        }
+    }
+
+    private fun matrizDe(el: Elemento) {
+        val tr = el.props.transformacao
+        tmp.setValues(floatArrayOf(tr.a, tr.c, tr.e, tr.b, tr.d, tr.f, 0f, 0f, 1f))
     }
 
     /** Desenha um traço avulso (seleção sendo arrastada) com uma transformação extra no mundo. */
@@ -141,6 +193,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         var desenhados = 0
         var tracos = 0
         val hw = canvas.isHardwareAccelerated
+        atualizarImagens(c, visivel)
         canvas.save()
         canvas.concat(mundoParaTela)
         for (ty in ty0..ty1) for (tx in tx0..tx1) {
@@ -194,7 +247,31 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         }
     }
 
-    private fun desenharDireto(canvas: Canvas, t: Traco) {
+    /** Pede às imagens perto da tela a resolução certa e solta as que estão longe, se faltar memória. */
+    private fun atualizarImagens(c: Cena, visivel: Retangulo) {
+        val perto = visivel.expandir(maxOf(visivel.largura, visivel.altura) * 0.5f)
+        if (c.imagens.isEmpty()) return
+        val ids = HashSet<IdElemento>()
+        for (im in c.imagens) {
+            if (!im.visivel || !im.limitesMundo.intersecta(perto)) continue
+            imagens.atualizar(im, visivel, viewport.escala, navegando)
+            ids += im.id
+        }
+        imagens.aparar(ids)
+    }
+
+    private fun desenharDireto(canvas: Canvas, el: Elemento) {
+        val t = when (el) {
+            is Traco -> el
+            is Imagem -> {
+                matrizDe(el)
+                canvas.save()
+                canvas.concat(tmp)
+                imagens.desenhar(canvas, el)
+                canvas.restore()
+                return
+            }
+        }
         val s = tinta[t] ?: return
         val tr = t.props.transformacao
         if (tr.identidade) {

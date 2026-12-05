@@ -25,16 +25,23 @@ O botão ☰ na barra, ou um dedo puxado da borda esquerda da tela, abre a gavet
 
 | Ferramenta | Como funciona |
 |---|---|
-| Caneta, Marcador, Marca-texto, Lápis | **Caneta:** pressão na espessura (Sensível/Normal/Firme). **Marcador:** espessura fixa. **Marca-texto:** translúcido e sempre por baixo da tinta. **Lápis:** fino, com a pressão na opacidade. |
+| Caneta, Marca-texto, Lápis | **Caneta:** pressão na espessura (Sensível/Normal/Firme). Variante **marcador**: espessura fixa. **Marca-texto:** translúcido. **Lápis:** fino, com a pressão na opacidade. Variante **sem pressão** (o padrão do Lápis): o lápis sempre como se estivesse a 90% da pressão máxima. A Caneta começa com pressão. Tocar de novo na Caneta ou no Lápis abre a escolha da variante, que aparece embaixo do nome; cada variante guarda as próprias espessuras. |
 | Espessura | Três atalhos por pincel. Tocar no atalho já escolhido abre o deslizador, e na caneta e no lápis também a sensibilidade. |
 | Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. **Sub-cores:** parar 0,5 s numa cor do anel (com a ponta pairando ou o dedo encostado) escurece o resto e mostra 7 tons dela num arco, do mais claro ao mais escuro, com um ✕ embaixo. O tom escolhido substitui aquela cor no anel. Pelo toque: toque no tom, ou arraste o dedo até ele e solte; o ✕ (ou tocar fora) volta ao anel. |
-| Borracha | Tocar de novo abre a escolha entre **parcial** (o padrão) e **traço inteiro**, e o tamanho. O tamanho é na tela, então não muda com o zoom. Com **Tamanho pela pressão** ligado, o tamanho escolhido é o máximo, alcançado apertando forte; encostando de leve, a borracha fica com 1/4 dele. |
-| Selecionar | Circule traços com a caneta: entra quem tem pelo menos metade do traço dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor**. Tocar fora encerra e volta para a caneta. |
+| Borracha | Tocar de novo abre a escolha entre **parcial** (o padrão) e **traço inteiro**, e o tamanho. O tamanho é na tela, então não muda com o zoom. Com **Tamanho pela pressão** ligado, o tamanho escolhido é o máximo, alcançado com a mesma pressão que dá a espessura máxima da caneta (Sensível/Normal/Firme); encostando de leve, a borracha fica com 1/4 dele. Pairando, o círculo mostra o tamanho máximo. |
+| Selecionar | Circule com a caneta: entra o traço ou a imagem que tiver pelo menos metade dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor** (a cor só muda os traços). Com a seleção aberta, o dedo também arrasta a caixa e as alças e toca no menu. Tocar fora encerra e volta para a caneta. |
+| Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto) ou se entra **aqui**, no caderno aberto. As páginas ficam uma embaixo da outra e dá para escrever por cima delas. |
 | Desfazer / Refazer | Botões na barra. O histórico vale enquanto o app está aberto. |
-| ⋮ | Fundo do caderno (pontos, linhas, quadriculado, liso), Centralizar, **Limpar caderno…** (apaga todos os traços depois de confirmar; o Desfazer traz de volta), Ajustes. |
+| ⋮ | Fundo do caderno (liso, o padrão; pontos, linhas ou quadriculado), Centralizar, **Limpar caderno…** (apaga todos os traços e imagens depois de confirmar; o Desfazer traz de volta), Ajustes. |
+
+**Imagens e PDFs:**
+- **Segurar o dedo parado 0,5 s** sobre uma imagem ou página de PDF seleciona ela (o tablet vibra) e o mesmo dedo já arrasta. Daí em diante funciona como o Selecionar.
+- Tudo é desenhado na ordem em que entrou: **o que vem depois fica por cima**, seja traço, marca-texto, imagem ou PDF. Para escrever sobre uma imagem, basta escrever depois de inseri-la.
+- A borracha não apaga imagens. Para tirar uma, selecione e use **Apagar**.
+- Fotos grandes e PDFs carregam em dois níveis: uma versão leve da imagem inteira e, ao parar o zoom, só a parte visível na resolução da tela. Por isso o PDF fica nítido em qualquer zoom.
 
 **Botões da caneta:**
-- **Clique** (menos de 0,35 s) troca o pincel entre Caneta, Marca-texto e Lápis: o de cima vai para o seguinte e o de baixo volta para o anterior. O Marcador fica de fora do ciclo.
+- **Clique** (menos de 0,35 s) troca o pincel entre Caneta, Marca-texto e Lápis: o de cima vai para o seguinte e o de baixo volta para o anterior. Cada um volta na variante usada por último (ex.: Caneta como marcador).
 - **De baixo, segurado:** liga e desliga a borracha.
 - **De cima, segurado** com a caneta pairando: abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
 - **Curto (botão 3):** um clique rápido entra e sai do Selecionar. Segurado, subir ou descer a ponta muda o tamanho da ferramenta atual (pincel ou borracha). Cerca de 40 dp de movimento dobra ou divide o tamanho por 2. Enquanto ele está segurado, a caneta não escreve. Um mini menu parado mostra o deslizador e o valor, e uma bolinha na ponta mostra o tamanho do traço na cor atual.
@@ -70,16 +77,20 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `Editor`: edições e desfazer.
   - `Borracha` e `Laco`.
   - `Selecao`: as alças.
+  - `Posicionamento`: onde e com que tamanho entram imagens e páginas de PDF.
   - `Arvore`: pastas e cadernos (mãe efetiva, ciclos, Lixeira) e `EdicaoArvore`, que gera as mudanças.
 - `dados/`: o formato em disco, também testado na JVM.
   - `Codec`: um registro em bytes.
   - `Repositorio`: logs, segmentos e compactação.
   - `SessaoCaderno`: carrega e grava em segundo plano.
   - `SessaoArvore`: o mesmo para a árvore.
+  - `Anexos`: arquivos de imagem e PDF, endereçados pelo SHA-256.
+  - `Importador`: traz imagens e PDFs de fora (seletor, câmera, colar, compartilhar).
 - `tela/`: Views do Android.
   - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
   - `CamadaTracos`: desenho por blocos com `RenderNode` e culling.
   - `Tinta`: conversão para o Jetpack Ink.
+  - `NivelImagem` (testado na JVM): que resolução carregar de cada imagem. `CacheImagens`: carrega em segundo plano (`BitmapRegionDecoder` e `PdfRenderer`) e descarta o que está longe.
 - `ui/`:
   - Barra em Compose, nas 3 posições (`BarraFerramentas`), e diálogo de ajustes.
   - Anel e roda de cores (`AnelDeCoresView`, com a geometria em `GeometriaAnel`).

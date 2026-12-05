@@ -13,15 +13,14 @@ object Borracha {
     /** Com o tamanho pela pressão: de leve a borracha fica com esta fração do tamanho escolhido. */
     const val FRACAO_MINIMA = 0.25f
 
-    /** Pressão a partir da qual a borracha chega ao tamanho escolhido. */
-    const val PRESSAO_CHEIA = 0.6f
-
     /**
      * Diâmetro da borracha para a [pressao] (0..1) quando o tamanho segue a pressão: o tamanho
-     * escolhido é o máximo, alcançado em [PRESSAO_CHEIA]; encostando de leve fica em [FRACAO_MINIMA].
+     * escolhido é o máximo, alcançado em [pressaoCheia] (a mesma sensibilidade da caneta: a
+     * caneta Xiaomi manda só uns 0,05–0,3 escrevendo normal); encostando de leve fica em
+     * [FRACAO_MINIMA]. Pressão NaN (pairando) dá o tamanho cheio.
      */
-    fun diametroPelaPressao(escolhido: Float, pressao: Float): Float {
-        val p = if (pressao.isNaN()) 1f else (pressao / PRESSAO_CHEIA).coerceIn(0f, 1f)
+    fun diametroPelaPressao(escolhido: Float, pressao: Float, pressaoCheia: Float): Float {
+        val p = if (pressao.isNaN() || pressaoCheia <= 0f) 1f else (pressao / pressaoCheia).coerceIn(0f, 1f)
         return escolhido * (FRACAO_MINIMA + (1f - FRACAO_MINIMA) * p)
     }
 
@@ -163,9 +162,24 @@ object Laco {
         if (poligono.size < 6) return emptyList()
         val caixa = Geo.limitesPoligono(poligono)
         return cena.indice.consultar(caixa).filter { id ->
-            val t = cena.traco(id) ?: return@filter false
-            dentro(t, poligono)
+            when (val t = cena.elemento(id)) {
+                is Traco -> dentro(t, poligono)
+                is Imagem -> dentro(t, poligono)
+                null -> false
+            }
         }.sorted()
+    }
+
+    /** Imagem: entra se pelo menos metade de uma grade de 5x5 pontos sobre ela cai dentro da volta. */
+    fun dentro(im: Imagem, poligono: FloatArray): Boolean {
+        val tr = im.props.transformacao
+        var dentro = 0
+        for (i in 0 until 5) for (j in 0 until 5) {
+            val lx = im.largura * (i + 0.5f) / 5f
+            val ly = im.altura * (j + 0.5f) / 5f
+            if (Geo.dentroDoPoligono(tr.x(lx, ly), tr.y(lx, ly), poligono)) dentro++
+        }
+        return dentro * 2 >= 25
     }
 
     fun dentro(t: Traco, poligono: FloatArray): Boolean {

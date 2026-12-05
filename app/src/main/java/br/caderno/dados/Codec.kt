@@ -3,6 +3,7 @@ package br.caderno.dados
 import br.caderno.modelo.Afim
 import br.caderno.modelo.Entradas
 import br.caderno.modelo.Estilo
+import br.caderno.modelo.FonteImagem
 import br.caderno.modelo.IdElemento
 import br.caderno.modelo.Props
 import br.caderno.modelo.Registro
@@ -25,6 +26,7 @@ object Codec {
     const val TIPO_CRIA = 1
     const val TIPO_ALTERA = 2
     const val TIPO_META = 3
+    const val TIPO_IMAGEM = 4
 
     const val QUANT_XY = 64f
     private const val QUANT_U16 = 65535f
@@ -39,6 +41,13 @@ object Codec {
                 estilo(s, r.estilo)
                 props(s, r.props)
                 entradas(s, r.entradas)
+            }
+            is Registro.CriaImagem -> {
+                s.u8(TIPO_IMAGEM); versao(s, r.versao); id(s, r.id)
+                s.zz(r.z)
+                s.texto(r.fonte.anexo); s.zz(r.fonte.pagina.toLong())
+                s.f32(r.largura); s.f32(r.altura)
+                props(s, r.props)
             }
             is Registro.Altera -> {
                 s.u8(TIPO_ALTERA); versao(s, r.versao); id(s, r.id)
@@ -63,6 +72,16 @@ object Codec {
                 val p = props(e)
                 val en = entradas(e)
                 Registro.Cria(id, v, z, est, en, p)
+            }
+            TIPO_IMAGEM -> {
+                val v = versao(e); val id = id(e)
+                val z = e.zz()
+                val anexo = e.texto()
+                val pagina = e.zz()
+                if (pagina < -1 || pagina > Int.MAX_VALUE) throw FormatoInvalido("página $pagina")
+                val l = e.f32(); val a = e.f32()
+                if (!(l > 0f) || !(a > 0f) || l.isInfinite() || a.isInfinite()) throw FormatoInvalido("imagem ${l}x$a")
+                Registro.CriaImagem(id, v, z, FonteImagem(anexo, pagina.toInt()), l, a, props(e))
             }
             TIPO_ALTERA -> {
                 val v = versao(e); val id = id(e)

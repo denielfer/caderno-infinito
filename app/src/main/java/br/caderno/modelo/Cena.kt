@@ -11,7 +11,8 @@ data class Alteracao(val id: IdElemento, val antes: Retangulo?, val depois: Reta
  * (last-writer-wins por elemento, como a reconciliação do Excalidraw).
  */
 class Cena(val disp: Long) {
-    private val tracos = HashMap<IdElemento, Traco>()
+    private val elementos = HashMap<IdElemento, Elemento>()
+    private val listaImagens = ArrayList<Imagem>()
     private val pendentes = HashMap<IdElemento, Registro.Altera>()
     private val meta = HashMap<String, Registro.Meta>()
     val indice = IndiceEspacial<IdElemento>()
@@ -24,9 +25,14 @@ class Cena(val disp: Long) {
         private set
 
     val quantidadeVisivel get() = indice.tamanho
-    val todos: Collection<Traco> get() = tracos.values
+    val todos: Collection<Elemento> get() = elementos.values
 
-    fun traco(id: IdElemento): Traco? = tracos[id]
+    /** Todas as imagens (inclusive apagadas), para a camada percorrer sem consultar o índice inteiro. */
+    val imagens: List<Imagem> get() = listaImagens
+
+    fun elemento(id: IdElemento): Elemento? = elementos[id]
+    fun traco(id: IdElemento): Traco? = elementos[id] as? Traco
+    fun imagem(id: IdElemento): Imagem? = elementos[id] as? Imagem
 
     fun meta(chave: String): String? = meta[chave]?.valor
     fun registrosMeta(): Collection<Registro.Meta> = meta.values
@@ -43,7 +49,12 @@ class Cena(val disp: Long) {
     fun aplicar(r: Registro): Alteracao? {
         relogio = max(relogio, r.versao.lamport)
         return when (r) {
-            is Registro.Cria -> aplicarCria(r)
+            is Registro.Cria -> aplicarCria(r.id, r.z, r.versao) {
+                Traco(r.id, r.z, r.estilo, r.entradas, r.props, r.versao, r.versao)
+            }
+            is Registro.CriaImagem -> aplicarCria(r.id, r.z, r.versao) {
+                Imagem(r.id, r.z, r.fonte, r.largura, r.altura, r.props, r.versao, r.versao)
+            }
             is Registro.Altera -> aplicarAltera(r)
             is Registro.Meta -> {
                 val atual = meta[r.chave]
@@ -53,17 +64,18 @@ class Cena(val disp: Long) {
         }
     }
 
-    private fun aplicarCria(r: Registro.Cria): Alteracao? {
-        if (r.id.disp == disp) proximoN = max(proximoN, r.id.n + 1)
-        maiorZ = max(maiorZ, r.z)
-        if (tracos.containsKey(r.id)) return null
-        val t = Traco(r.id, r.z, r.estilo, r.entradas, r.props, r.versao, r.versao)
-        val pend = pendentes.remove(r.id)
-        if (pend != null && pend.versao > t.versaoProps) {
+    private inline fun aplicarCria(id: IdElemento, z: Long, versao: Versao, novo: () -> Elemento): Alteracao? {
+        if (id.disp == disp) proximoN = max(proximoN, id.n + 1)
+        maiorZ = max(maiorZ, z)
+        if (elementos.containsKey(id)) return null
+        val t = novo()
+        val pend = pendentes.remove(id)
+        if (pend != null && pend.versao > versao) {
             t.props = pend.props
             t.versaoProps = pend.versao
         }
-        tracos[r.id] = t
+        elementos[id] = t
+        if (t is Imagem) listaImagens += t
         if (!t.visivel) return null
         val caixa = t.limitesMundo
         indice.inserir(t.id, caixa)
@@ -71,7 +83,7 @@ class Cena(val disp: Long) {
     }
 
     private fun aplicarAltera(r: Registro.Altera): Alteracao? {
-        val t = tracos[r.id]
+        val t = elementos[r.id]
         if (t == null) {
             val p = pendentes[r.id]
             if (p == null || r.versao > p.versao) pendentes[r.id] = r
@@ -86,7 +98,12 @@ class Cena(val disp: Long) {
         return Alteracao(t.id, antes, depois)
     }
 
-    /** Traços visíveis cuja caixa toca [area], na ordem de desenho. */
-    fun visiveisEm(area: Retangulo): List<Traco> =
-        indice.consultar(area).mapNotNull { tracos[it] }.sortedBy { it.chaveOrdem }
+    /** Elementos visíveis cuja caixa toca [area], na ordem de desenho. */
+    fun visiveisEm(area: Retangulo): List<Elemento> =
+        indice.consultar(area).mapNotNull { elementos[it] }.sortedBy { it.chaveOrdem }
+
+    /** A imagem visível mais de cima no ponto (x, y) do mundo, ou null. */
+    fun imagemEm(x: Float, y: Float): Imagem? =
+        indice.consultar(Retangulo(x, y, x, y)).mapNotNull { elementos[it] as? Imagem }
+            .filter { it.contem(x, y) }.maxByOrNull { it.chaveOrdem }
 }

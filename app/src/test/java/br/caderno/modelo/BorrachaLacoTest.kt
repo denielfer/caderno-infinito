@@ -19,11 +19,11 @@ class BorrachaLacoTest {
 
     @Test
     fun diametroPelaPressao() {
-        assertEquals(10f, Borracha.diametroPelaPressao(40f, 0f), 1e-4f)
-        assertEquals(25f, Borracha.diametroPelaPressao(40f, 0.3f), 1e-4f)
-        assertEquals(40f, Borracha.diametroPelaPressao(40f, Borracha.PRESSAO_CHEIA), 1e-4f)
-        assertEquals(40f, Borracha.diametroPelaPressao(40f, 1f), 1e-4f) // nunca passa do escolhido
-        assertEquals(40f, Borracha.diametroPelaPressao(40f, Float.NaN), 1e-4f)
+        assertEquals(10f, Borracha.diametroPelaPressao(40f, 0f, 0.35f), 1e-4f)
+        assertEquals(25f, Borracha.diametroPelaPressao(40f, 0.175f, 0.35f), 1e-4f)
+        assertEquals(40f, Borracha.diametroPelaPressao(40f, 0.35f, 0.35f), 1e-4f)
+        assertEquals(40f, Borracha.diametroPelaPressao(40f, 1f, 0.35f), 1e-4f) // nunca passa do escolhido
+        assertEquals(40f, Borracha.diametroPelaPressao(40f, Float.NaN, 0.35f), 1e-4f) // pairando: cheio
     }
 
     @Test

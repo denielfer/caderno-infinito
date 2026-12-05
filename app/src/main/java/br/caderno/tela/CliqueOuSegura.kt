@@ -50,23 +50,17 @@ class CliqueOuSegura(val limiteMs: Long = LIMITE_MS) {
     companion object {
         const val LIMITE_MS = 350L
 
-        /** Os pincéis que o clique dos botões percorre, nesta ordem (o Marcador fica de fora). */
-        val CICLO = listOf(TipoPincel.CANETA, TipoPincel.MARCA_TEXTO, TipoPincel.LAPIS)
+        /** Os botões de pincel que o clique dos botões percorre, nesta ordem (o da barra). */
+        val CICLO = TipoPincel.GRUPOS
 
         /**
-         * O pincel seguinte ([passo] = 1) ou anterior (-1) no [CICLO], dando a volta. Partindo de um
-         * pincel fora do ciclo, vai para o vizinho dele na ordem de [TipoPincel].
+         * O botão de pincel seguinte ([passo] = 1) ou anterior (-1) no [CICLO], dando a volta, a
+         * partir do botão de [atual] (o Marcador conta como Caneta). Quem chama escolhe a variante.
          */
         fun pincelVizinho(atual: TipoPincel, passo: Int): TipoPincel {
-            val i = CICLO.indexOf(atual)
-            if (i >= 0) return CICLO[Math.floorMod(i + passo, CICLO.size)]
-            val todos = TipoPincel.entries
-            var j = atual.ordinal
-            repeat(todos.size) {
-                j = Math.floorMod(j + passo, todos.size)
-                if (todos[j] in CICLO) return todos[j]
-            }
-            return CICLO.first()
+            val i = CICLO.indexOf(atual.grupo)
+            if (i < 0) return CICLO.first()
+            return CICLO[Math.floorMod(i + passo, CICLO.size)]
         }
     }
 }

@@ -9,11 +9,13 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.view.InputDevice
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
@@ -27,6 +29,7 @@ import br.caderno.Papel
 import br.caderno.Pinceis
 import br.caderno.Ponto
 import br.caderno.Viewport
+import br.caderno.dados.Anexos
 import br.caderno.dados.Codec
 import br.caderno.dados.SessaoCaderno
 import br.caderno.modelo.Afim
@@ -36,7 +39,10 @@ import br.caderno.modelo.Borracha
 import br.caderno.modelo.Editor
 import br.caderno.modelo.Entradas
 import br.caderno.modelo.Estilo
+import br.caderno.modelo.IdElemento
 import br.caderno.modelo.Laco
+import br.caderno.modelo.NovaImagem
+import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Selecao
 import br.caderno.modelo.TipoPincel
 import br.caderno.ui.EstadoApp
@@ -111,6 +117,18 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private var deltaVivo = Afim.IDENTIDADE
     private val matrizDelta = Matrix()
 
+    // Dedo: segurar parado sobre uma imagem a seleciona; com seleção, o dedo usa o menu e as alças.
+    private var dedoId = -1
+    private var dedoX0 = 0f
+    private var dedoY0 = 0f
+    private var dedoX = 0f
+    private var dedoY = 0f
+    private var dedoMexeu = false
+    /** A ação em andamento (alça ou toque no menu) é de um dedo, não da caneta. */
+    private var acaoPorDedo = false
+    private val folgaToque = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val segurarDedo = Runnable { aoSegurarDedo() }
+
     // Botões da caneta
     private var botoesAntes = 0
     private var hoverX = Float.NaN
@@ -131,6 +149,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         addView(camada, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(emAndamento, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(sobreposicao, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        camada.aoChegarImagem = { sobreposicao.invalidate() }
         emAndamento.eagerInit()
         emAndamento.addFinishedStrokesListener(object : InProgressStrokesFinishedListener {
             override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) = aoTerminarTracos(strokes)
@@ -144,7 +163,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         encerrarSelecao(voltarParaCaneta = false)
         sessao = s
         s.editor.aoMudarHistorico = { aoMudarHistorico() }
-        camada.definirCena(s.cena, tinta)
+        camada.definirCena(s.cena, tinta, Anexos(s.pasta))
         estado.fundo = Fundo.doCodigo(s.cena.meta("fundo"))
         camada.fundo = estado.fundo
         aoMudarHistorico()
@@ -209,6 +228,19 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         if (v.size != 3) return
         viewport.definir(v[0] * densidade, v[1], v[2])
         atualizarMatrizes()
+    }
+
+    /** A área do mundo que está na tela. */
+    fun areaVisivel() = Retangulo(xMundo(0f), yMundo(0f), xMundo(width.toFloat()), yMundo(height.toFloat()))
+
+    /** O caderno aberto agora (para quem importa em segundo plano conferir que ainda é o mesmo). */
+    val sessaoAtual: SessaoCaderno? get() = sessao
+
+    /** Insere imagens num só passo de desfazer; com [selecionarNovas], já ficam selecionadas. */
+    fun inserirImagens(novas: List<NovaImagem>, selecionarNovas: Boolean) {
+        val ed = editor ?: return
+        val ids = ed.adicionarImagens(novas)
+        if (selecionarNovas) selecionar(ids) else encerrarSelecao(voltarParaCaneta = false)
     }
 
     /** A ferramenta mudou pela barra: some com a seleção se não for mais o laço. */
@@ -310,12 +342,91 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 iniciarAcaoCaneta(e, i, tipo)
             }
             Papel.NAVEGACAO -> {
+                if (acaoPorDedo) return // outro dedo durante um arrasto da seleção pelo dedo
+                if (ponteirosNavegacao.isEmpty() && acao == Acao.NENHUMA) {
+                    val x = e.getX(i); val y = e.getY(i)
+                    if (selecao != null && tocarSelecao(x, y)) {
+                        ponteiroCaneta = id
+                        acaoPorDedo = true
+                        if (acao == Acao.NENHUMA) acao = Acao.ENGOLIR
+                        return
+                    }
+                    dedoId = id; dedoX0 = x; dedoY0 = y; dedoX = x; dedoY = y; dedoMexeu = false
+                    removeCallbacks(segurarDedo)
+                    postDelayed(segurarDedo, SEGURAR_DEDO_MS)
+                } else {
+                    cancelarSegurarDedo()
+                }
                 ponteirosNavegacao += id
                 gesto.reiniciar()
                 camada.navegando = true
             }
             Papel.IGNORADO -> ignorados++
         }
+    }
+
+    /**
+     * Toque (caneta ou dedo) em (x, y) da tela com a seleção aberta: um botão do menu é executado
+     * (true), uma alça começa a [Acao.ALCA] (true); fora de tudo, false.
+     */
+    private fun tocarSelecao(x: Float, y: Float): Boolean {
+        val sel = selecao ?: return false
+        when (sobreposicao.botaoEm(x, y)) {
+            BotaoSelecao.APAGAR -> { editor?.apagar(sel.ids); encerrarSelecao(true); return true }
+            BotaoSelecao.DUPLICAR -> { duplicarSelecao(); return true }
+            BotaoSelecao.COR -> {
+                val r = sobreposicao.retanguloBotao(BotaoSelecao.COR)
+                abrirAnelNaTela(r.centerX(), r.centerY(), 0, paraSelecao = true)
+                return true
+            }
+            null -> Unit
+        }
+        val tol = 22f * densidade / viewport.escala
+        val alca = sel.alcaEm(xMundo(x), yMundo(y), tol, DIST_GIRO_DP * densidade / viewport.escala) ?: return false
+        acao = Acao.ALCA
+        alcaAtiva = alca
+        alcaInicial = sel.transformacao
+        alcaX0 = xMundo(x); alcaY0 = yMundo(y)
+        deltaVivo = Afim.IDENTIDADE
+        return true
+    }
+
+    /** O dedo ficou parado [SEGURAR_DEDO_MS] sobre uma imagem: seleciona e passa a arrastá-la. */
+    private fun aoSegurarDedo() {
+        if (dedoId < 0 || dedoMexeu || ponteirosNavegacao.size != 1 || acao != Acao.NENHUMA) return
+        val ed = editor ?: return
+        val im = ed.cena.imagemEm(xMundo(dedoX), yMundo(dedoY)) ?: return
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        selecionar(listOf(im.id))
+        val sel = selecao ?: return
+        ponteirosNavegacao.remove(dedoId)
+        gesto.reiniciar()
+        camada.navegando = false
+        acao = Acao.ALCA
+        acaoPorDedo = true
+        ponteiroCaneta = dedoId
+        alcaAtiva = Alca.MOVER
+        alcaInicial = sel.transformacao
+        alcaX0 = xMundo(dedoX); alcaY0 = yMundo(dedoY)
+        deltaVivo = Afim.IDENTIDADE
+        dedoId = -1
+    }
+
+    private fun cancelarSegurarDedo() {
+        removeCallbacks(segurarDedo)
+        dedoId = -1
+    }
+
+    /** Seleciona [ids] (vai para o Selecionar). */
+    private fun selecionar(ids: List<IdElemento>) {
+        val ed = editor ?: return
+        encerrarSelecao(voltarParaCaneta = false)
+        val sel = Selecao.de(ed.cena, ids) ?: return
+        if (estado.ferramenta != Ferramenta.LACO) estado.ferramenta = Ferramenta.LACO
+        cursorBorracha = null
+        selecao = sel
+        camada.ocultar(sel.ids)
+        sobreposicao.invalidate()
     }
 
     private fun usandoBorracha(tipo: Int) = tipo == MotionEvent.TOOL_TYPE_ERASER || estado.ferramenta == Ferramenta.BORRACHA
@@ -327,28 +438,10 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             acao = Acao.ENGOLIR
             return
         }
-        val sel = selecao
-        if (sel != null) {
+        if (selecao != null) {
             // Menu da seleção, alças, ou fora (encerra e volta para a caneta).
-            when (sobreposicao.botaoEm(x, y)) {
-                BotaoSelecao.APAGAR -> { editor?.apagar(sel.ids); encerrarSelecao(true); acao = Acao.ENGOLIR; return }
-                BotaoSelecao.DUPLICAR -> { duplicarSelecao(); acao = Acao.ENGOLIR; return }
-                BotaoSelecao.COR -> {
-                    val r = sobreposicao.retanguloBotao(BotaoSelecao.COR)
-                    abrirAnelNaTela(r.centerX(), r.centerY(), 0, paraSelecao = true)
-                    acao = Acao.ENGOLIR
-                    return
-                }
-                null -> Unit
-            }
-            val tol = 22f * densidade / viewport.escala
-            val alca = sel.alcaEm(xMundo(x), yMundo(y), tol, DIST_GIRO_DP * densidade / viewport.escala)
-            if (alca != null) {
-                acao = Acao.ALCA
-                alcaAtiva = alca
-                alcaInicial = sel.transformacao
-                alcaX0 = xMundo(x); alcaY0 = yMundo(y)
-                deltaVivo = Afim.IDENTIDADE
+            if (tocarSelecao(x, y)) {
+                if (acao == Acao.NENHUMA) acao = Acao.ENGOLIR
                 return
             }
             encerrarSelecao(voltarParaCaneta = true)
@@ -399,7 +492,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         if (acao != Acao.NENHUMA) {
             val i = e.findPointerIndex(ponteiroCaneta)
             if (i < 0) return
-            filtro.canetaVista(agora)
+            if (!acaoPorDedo) filtro.canetaVista(agora)
             when (acao) {
                 Acao.TRACO -> {
                     val traco = tracoAtual ?: return
@@ -450,6 +543,16 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         }
 
         if (ponteirosNavegacao.isEmpty()) return
+        if (dedoId >= 0) {
+            val k = e.findPointerIndex(dedoId)
+            if (k >= 0) {
+                dedoX = e.getX(k); dedoY = e.getY(k)
+                if (!dedoMexeu && hypot(dedoX - dedoX0, dedoY - dedoY0) > folgaToque) {
+                    dedoMexeu = true
+                    removeCallbacks(segurarDedo)
+                }
+            }
+        }
         val pontos = ponteirosNavegacao.mapNotNull { id ->
             val i = e.findPointerIndex(id)
             if (i >= 0) Ponto(e.getX(i), e.getY(i)) else null
@@ -474,6 +577,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 }
                 Acao.BORRACHA -> {
                     editor?.fecharGrupo()
+                    pressaoBorracha = Float.NaN
                     cursorBorracha = if (estado.ferramenta == Ferramenta.BORRACHA) Ponto(e.x, e.y) else null
                 }
                 Acao.LACO -> terminarLaco()
@@ -483,19 +587,30 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             acao = Acao.NENHUMA
             tracoAtual = null
             ponteiroCaneta = -1
-            filtro.canetaEncostada = false
-            filtro.canetaVista(agora)
+            if (!acaoPorDedo) {
+                filtro.canetaEncostada = false
+                filtro.canetaVista(agora)
+            }
+            acaoPorDedo = false
             sobreposicao.invalidate()
         } else if (ponteirosNavegacao.remove(id)) {
+            // Toque rápido de um dedo fora da seleção: encerra a seleção.
+            if (id == dedoId && !dedoMexeu && ponteirosNavegacao.isEmpty() && selecao != null) encerrarSelecao(voltarParaCaneta = true)
+            if (id == dedoId) cancelarSegurarDedo()
             gesto.reiniciar()
             if (ponteirosNavegacao.isEmpty()) camada.navegando = false
         }
     }
 
-    private fun cancelarTudo(e: MotionEvent) {
+    private fun cancelarTudo(e: MotionEvent?) {
+        cancelarSegurarDedo()
+        acaoPorDedo = false
         when (acao) {
-            Acao.TRACO -> tracoAtual?.let { emAndamento.cancelStroke(it, e); estilosEmAndamento.remove(it) }
-            Acao.BORRACHA -> editor?.fecharGrupo()
+            Acao.TRACO -> tracoAtual?.let { id ->
+                if (e != null) emAndamento.cancelStroke(id, e)
+                estilosEmAndamento.remove(id)
+            }
+            Acao.BORRACHA -> { editor?.fecharGrupo(); pressaoBorracha = Float.NaN }
             Acao.ALCA -> { deltaVivo = Afim.IDENTIDADE; alcaAtiva = null }
             Acao.LACO -> pontosLaco.clear()
             else -> Unit
@@ -532,12 +647,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ borracha
 
-    /** Pressão do ponto da borracha sendo aplicado agora (para o tamanho pela pressão). */
-    private var pressaoBorracha = 1f
+    /** Pressão do ponto da borracha sendo aplicado agora (para o tamanho pela pressão); NaN = pairando. */
+    private var pressaoBorracha = Float.NaN
+        set(v) { field = v; if (!v.isNaN()) registrarPressao(v) }
 
     /** Diâmetro da borracha na tela, em dp, já com a pressão se a opção estiver ligada. */
     private fun diametroBorrachaDp() =
-        if (estado.borrachaPelaPressao) Borracha.diametroPelaPressao(estado.tamanhoBorracha, pressaoBorracha)
+        if (estado.borrachaPelaPressao) Borracha.diametroPelaPressao(estado.tamanhoBorracha, pressaoBorracha, estado.sensibilidade.pressaoMaxima)
         else estado.tamanhoBorracha
 
     private fun raioBorrachaMundo() = diametroBorrachaDp() / 2f * densidade / viewport.escala
@@ -742,7 +858,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private fun trocarPincel(passo: Int) {
         if (acao != Acao.NENHUMA) return
         encerrarSelecao(voltarParaCaneta = false)
-        estado.escolherPincel(CliqueOuSegura.pincelVizinho(estado.pincel, passo))
+        estado.escolherGrupo(CliqueOuSegura.pincelVizinho(estado.pincel, passo))
         cursorBorracha = null
         sobreposicao.invalidate()
     }
@@ -912,7 +1028,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val c = sessao?.cena ?: return
             val delta = deltaVivo
             matrizDelta.setValues(floatArrayOf(delta.a, delta.c, delta.e, delta.b, delta.d, delta.f, 0f, 0f, 1f))
-            for (id in sel.ids) c.traco(id)?.takeIf { it.visivel }?.let { camada.desenharTraco(canvas, it, matrizDelta) }
+            for (id in sel.ids) c.elemento(id)?.takeIf { it.visivel }?.let { camada.desenharElemento(canvas, it, matrizDelta) }
 
             val tr = delta.apos(sel.transformacao)
             val k = sel.cantos(tr)
@@ -961,6 +1077,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     }
 
     companion object {
+        /** Quanto o dedo fica parado sobre uma imagem para selecioná-la. */
+        const val SEGURAR_DEDO_MS = 500L
+
         /** Distância da alça de girar acima da caixa, em dp. */
         const val DIST_GIRO_DP = 30f
     }

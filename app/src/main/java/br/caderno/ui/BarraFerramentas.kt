@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.caderno.Sensibilidade
+import br.caderno.modelo.LAPIS_SEM_PRESSAO_OPACIDADE
 import br.caderno.modelo.TipoPincel
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -156,12 +157,7 @@ fun BarraFerramentas(
 private fun Itens(estado: EstadoApp, acoes: AcoesCanvas, vertical: Boolean, abrirAjustes: () -> Unit) {
     BotaoBarra(aoTocar = acoes::abrirArvore, descricao = "Cadernos") { IconeMenu() }
     Separador(vertical)
-    for (p in TipoPincel.entries) {
-        BotaoBarra(
-            aoTocar = { estado.escolherPincel(p) },
-            selecionado = estado.ferramenta == Ferramenta.CANETA && estado.pincel == p,
-        ) { Rotulo(p.rotulo) }
-    }
+    for (g in TipoPincel.GRUPOS) BotaoPincel(estado, g)
     Separador(vertical)
     BotoesEspessura(estado)
     Separador(vertical)
@@ -171,6 +167,7 @@ private fun Itens(estado: EstadoApp, acoes: AcoesCanvas, vertical: Boolean, abri
         aoTocar = { estado.ferramenta = Ferramenta.LACO },
         selecionado = estado.ferramenta == Ferramenta.LACO,
     ) { Rotulo("Selecionar") }
+    BotaoInserir(acoes)
     Separador(vertical)
     BotaoBarra(aoTocar = acoes::desfazer, habilitado = estado.podeDesfazer, descricao = "Desfazer") {
         IconeSeta(paraTras = true)
@@ -179,6 +176,51 @@ private fun Itens(estado: EstadoApp, acoes: AcoesCanvas, vertical: Boolean, abri
         IconeSeta(paraTras = false)
     }
     MenuMais(estado, acoes, abrirAjustes)
+}
+
+// --- Pincéis ---
+
+/**
+ * Botão de um pincel ([grupo]). Com mais de uma variante (Caneta: com pressão ou marcador; Lápis:
+ * com ou sem pressão), mostra a escolhida embaixo, e tocar de novo abre a escolha.
+ */
+@Composable
+private fun BotaoPincel(estado: EstadoApp, grupo: TipoPincel) {
+    var aberto by remember { mutableStateOf(false) }
+    val variantes = grupo.variantes
+    val selecionado = estado.ferramenta == Ferramenta.CANETA && estado.pincel.grupo == grupo
+    val atual = estado.varianteDe[grupo] ?: grupo
+    Box {
+        BotaoBarra(
+            aoTocar = { if (selecionado && variantes.size > 1) aberto = true else estado.escolherGrupo(grupo) },
+            selecionado = selecionado,
+        ) {
+            if (variantes.size > 1) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Rotulo(grupo.rotulo)
+                    Text(atual.rotuloVariante, fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1)
+                }
+            } else {
+                Rotulo(grupo.rotulo)
+            }
+        }
+        if (variantes.size > 1) {
+            DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(grupo.rotulo, style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (v in variantes) {
+                            FilterChip(
+                                selected = estado.pincel == v,
+                                onClick = { estado.escolherPincel(v); aberto = false },
+                                label = { Text(v.rotuloVariante.replaceFirstChar { it.uppercase() }) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // --- Espessura ---
@@ -374,6 +416,22 @@ private fun PainelBorracha(estado: EstadoApp) {
     }
 }
 
+// --- Inserir ---
+
+@Composable
+private fun BotaoInserir(acoes: AcoesCanvas) {
+    var aberto by remember { mutableStateOf(false) }
+    Box {
+        BotaoBarra(aoTocar = { aberto = true }) { Rotulo("Inserir") }
+        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+            DropdownMenuItem(text = { Text("Imagem…") }, onClick = { aberto = false; acoes.inserirImagem() })
+            DropdownMenuItem(text = { Text("Foto da câmera") }, onClick = { aberto = false; acoes.tirarFoto() })
+            DropdownMenuItem(text = { Text("PDF…") }, onClick = { aberto = false; acoes.inserirPdf() })
+            DropdownMenuItem(text = { Text("Colar") }, onClick = { aberto = false; acoes.colar() })
+        }
+    }
+}
+
 // --- Menu "⋮" ---
 
 @Composable
@@ -412,7 +470,7 @@ private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> 
         AlertDialog(
             onDismissRequest = { confirmarLimpar = null },
             title = { Text("Limpar caderno?") },
-            text = { Text(if (n == 1) "Apaga o único traço deste caderno. O Desfazer traz de volta." else "Apaga os $n traços deste caderno. O Desfazer traz todos de volta.") },
+            text = { Text(if (n == 1) "Apaga o único item deste caderno. O Desfazer traz de volta." else "Apaga os $n itens deste caderno (traços e imagens). O Desfazer traz todos de volta.") },
             confirmButton = {
                 TextButton(onClick = { confirmarLimpar = null; acoes.limparCaderno() }) {
                     Text("Limpar", color = MaterialTheme.colorScheme.error)
@@ -570,7 +628,11 @@ private fun IconeSeta(paraTras: Boolean) {
 /** Cor do pincel como aparece no papel: o marca-texto é translúcido. */
 private fun corDoPincel(cor: Int, pincel: TipoPincel): Color {
     val c = Color(cor)
-    return if (pincel == TipoPincel.MARCA_TEXTO) c.copy(alpha = 0.45f) else c
+    return when (pincel) {
+        TipoPincel.MARCA_TEXTO -> c.copy(alpha = 0.45f)
+        TipoPincel.LAPIS_SEM_PRESSAO -> c.copy(alpha = LAPIS_SEM_PRESSAO_OPACIDADE)
+        else -> c
+    }
 }
 
 private fun formatarDp(dp: Float): String =

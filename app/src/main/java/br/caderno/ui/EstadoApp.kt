@@ -26,7 +26,7 @@ enum class Fundo(val codigo: String, val rotulo: String) {
     LISO("liso", "Liso");
 
     companion object {
-        fun doCodigo(c: String?) = entries.firstOrNull { it.codigo == c } ?: PONTOS
+        fun doCodigo(c: String?) = entries.firstOrNull { it.codigo == c } ?: LISO
     }
 }
 
@@ -39,8 +39,14 @@ interface AcoesCanvas {
     fun centralizar()
     fun definirFundo(fundo: Fundo)
 
-    /** Traços visíveis no caderno aberto (para a confirmação de limpar). */
+    /** Elementos visíveis (traços e imagens) no caderno aberto (para a confirmação de limpar). */
     fun quantidadeTracos(): Int
+
+    /** Inserir: imagem do seletor de arquivos, foto da câmera, PDF, ou a imagem copiada. */
+    fun inserirImagem()
+    fun tirarFoto()
+    fun inserirPdf()
+    fun colar()
 
     /** Apaga todos os traços do caderno aberto; o Desfazer traz de volta. */
     fun limparCaderno()
@@ -118,17 +124,29 @@ class EstadoApp(private val prefs: SharedPreferences) {
     // --- Estado de execução (não persiste) ---
     var podeDesfazer by mutableStateOf(false)
     var podeRefazer by mutableStateOf(false)
-    var fundo by mutableStateOf(Fundo.PONTOS)
+    var fundo by mutableStateOf(Fundo.LISO)
     var textoDiagnostico by mutableStateOf("")
 
     /** Última ferramenta de desenho (caneta) ou de apagar, para o botão da caneta alternar. */
     val tamanhoAtual: Float get() = tamanhos.getValue(pincel)[indiceTamanho.getValue(pincel)]
 
+    /** A variante escolhida em cada botão de pincel (ex.: no botão Caneta, caneta ou marcador). */
+    var varianteDe by mutableStateOf(
+        TipoPincel.GRUPOS.associateWith { g ->
+            TipoPincel.doCodigo(prefs.getInt("variante_${g.name}", if (pincel.grupo == g) pincel.codigo else g.variantePadrao.codigo)).takeIf { it.grupo == g } ?: g
+        },
+    )
+        private set
+
     fun escolherPincel(p: TipoPincel) {
         pincel = p
         ferramenta = Ferramenta.CANETA
-        prefs.edit().putInt("pincel", p.codigo).apply()
+        varianteDe = varianteDe + (p.grupo to p)
+        prefs.edit().putInt("pincel", p.codigo).putInt("variante_${p.grupo.name}", p.codigo).apply()
     }
+
+    /** Escolhe o botão de pincel [grupo], na variante usada da última vez. */
+    fun escolherGrupo(grupo: TipoPincel) = escolherPincel(varianteDe[grupo.grupo] ?: grupo.grupo)
 
     fun escolherCor(c: Int) {
         cor = c or (0xFF shl 24)
@@ -221,6 +239,7 @@ class EstadoApp(private val prefs: SharedPreferences) {
             TipoPincel.MARCADOR to listOf(2f, 4f, 9f),
             TipoPincel.MARCA_TEXTO to listOf(12f, 20f, 32f),
             TipoPincel.LAPIS to listOf(1.5f, 3f, 5f),
+            TipoPincel.LAPIS_SEM_PRESSAO to listOf(1.5f, 3f, 5f),
         )
 
         fun faixaTamanho(p: TipoPincel): ClosedFloatingPointRange<Float> =
