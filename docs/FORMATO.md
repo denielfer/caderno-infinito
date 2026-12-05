@@ -71,7 +71,8 @@ Um log só cresce: novos registros vão para o fim do segmento atual. Quando ele
 Notação: `var` = varint LEB128 sem sinal. `zz` = varint zigzag (com sinal). `f32` = IEEE-754.
 
 ```
-tipo u8            1 = Cria, 2 = Altera, 3 = Meta, 4 = CriaImagem, 5 = CriaLink, 6 = CriaVisor, 7 = NaPagina
+tipo u8            1 = Cria, 2 = Altera, 3 = Meta, 4 = CriaImagem, 5 = CriaLink, 6 = CriaVisor, 7 = NaPagina,
+                   8 = NaCamada
 versão             lamport var, aparelho i64
 
 Cria:   id (aparelho i64, n var)  z zz  estilo  props  entradas
@@ -83,6 +84,7 @@ CriaVisor:  id (aparelho i64, n var)  z zz  anexo texto  n var (1..100000)  [lar
             largura f32  altura f32  props
 NaPagina:   id (aparelho i64, n var)  tem u8 (0 = solto, 1 = numa página)
             [visor (aparelho i64, n var)  página var, se tem = 1]
+NaCamada:   id (aparelho i64, n var)  camada texto (id da camada: letras, dígitos, `:`, `_`, `-`; até 40)
 
 estilo:   pincel u8 (1 caneta, 2 marcador, 3 marca-texto, 4 lápis, 5 lápis sem pressão)  cor i32 (ARGB)
           tamanho f32 (unidades do mundo)  pressão máxima f32 (sensibilidade)
@@ -105,7 +107,21 @@ entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, 
   O cartão não guarda o nome do destino: o app mostra o nome atual da árvore, então renomear o caderno ou a pasta atualiza o cartão. Destino na Lixeira, apagado ou de um tipo que o app não conhece aparece como cartão cinza e não abre. Os ids são os mesmos da árvore (letras, dígitos, `-` e `_`). A borracha não apaga links; como nas imagens, seleciona-se e apaga.
 - **Visualizador de PDF** (`CriaVisor`): mostra uma página do anexo por vez. O quadro ocupa (0, 0)–(largura, altura) nas coordenadas locais e tem o tamanho da 1ª página (1 ponto = 96/72 unidade). Cada página é encaixada nele sem distorcer e centrada. Logo abaixo, a 10 unidades, fica a faixa de navegação, com 56 de altura. O retângulo do elemento inclui a faixa. A lista guarda o tamanho de cada página em pontos, para o app (e o PC) saber onde cada página cai sem abrir o PDF. A página aberta é o `Meta` `visor.<id>.pagina` (a partir de 0; `<id>` como `<aparelho em hex>:<n>`). Fora do intervalo vale a mais próxima.
 - **Páginas donas** (`NaPagina`): diz a que página de visualizador um elemento pertence. É um registrador LWW por elemento, separado das props, então mover um elemento para dentro ou para fora de uma página grava um `NaPagina` novo. O elemento só aparece enquanto o visualizador existe, não está apagado e está naquela página, e o desenho dele é cortado na borda da página. Mover o visualizador grava um `Altera` para ele e para tudo o que é das páginas dele (também das fechadas). Apagar o visualizador não apaga os filhos: eles só deixam de aparecer. Como `Altera`, um `NaPagina` pode chegar antes do `Cria` do elemento ou do visualizador; a cena guarda e aplica quando ele chegar.
-- **Altura de desenho:** quem tem `z` maior fica por cima, seja traço, marca-texto, imagem, página de PDF ou link. Cada elemento novo recebe um `z` acima de todos os que já existem, então o que entra depois fica por cima. Empates se resolvem pelo id.
+- **Camadas** (`NaCamada`): diz em que camada um elemento está. É um registrador LWW por elemento, como o `NaPagina`, então levar uma seleção para outra camada grava um `NaCamada` novo para cada elemento. Quem não tem `NaCamada` está na camada **base** (id `base`), e é assim que os cadernos de antes das camadas continuam abrindo iguais. Como os outros, um `NaCamada` pode chegar antes do `Cria`; a cena guarda e aplica quando ele chegar.
+
+  As propriedades de cada camada são `Meta`, uma chave por propriedade, `camada.<id>.<campo>` (o `<id>` novo é `<aparelho em hex>:<n>`):
+
+  | Campo | Valor |
+  |---|---|
+  | `nome` | Nome no painel. A base sem nome é "Camada 1". |
+  | `ordem` | Número decimal (ponto). Menor fica embaixo. A base sem ordem vale 0; uma camada sem ordem vai para o topo. Ao reordenar, a camada recebe um valor entre as vizinhas; quando os valores ficam próximos demais, o app renumera todas. |
+  | `oculta` | `1` = não aparece (nem os elementos das páginas de um visualizador que está nela). |
+  | `travada` | `1` = aparece, mas não dá para desenhar, apagar nem selecionar nela. |
+  | `opacidade` | De 0 a 1 (ponto decimal); sem ela, 1. A camada é composta inteira com essa opacidade, então traços que se cruzam não escurecem no cruzamento. |
+  | `apagada` | `1` = a camada sumiu. Apagar uma camada grava isso e um `Altera` apagando cada elemento dela; desfazer grava `0` e os traz de volta. |
+
+  Uma camada existe se tem `nome` ou algum elemento, e não está `apagada`. A base sempre existe enquanto não for apagada. Oculta, travada e opacidade valem para o caderno, em todos os aparelhos; qual é a camada ativa fica só no aparelho.
+- **Ordem de desenho:** primeiro a `ordem` da camada; dentro dela, quem tem `z` maior fica por cima, seja traço, marca-texto, imagem, página de PDF ou link. Cada elemento novo recebe um `z` acima de todos os que já existem, então o que entra depois fica por cima na camada dele. Empates se resolvem pelo id.
 
 ### Árvore de pastas e cadernos (fase 2)
 
