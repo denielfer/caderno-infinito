@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -228,7 +229,8 @@ private fun CartaoCamadas(estado: EstadoCamadas, acoes: AcoesCamadas) {
     val exibidas = estado.lista.asReversed()
     var arrastando by remember { mutableStateOf<String?>(null) }
     var deslocamento by remember { mutableFloatStateOf(0f) }
-    var opacidadeDe by remember { mutableStateOf<String?>(null) }
+    /** Ajustando a opacidade com a caneta segurando no olho: (camada, valor). */
+    var ajuste by remember { mutableStateOf<Pair<String, Float>?>(null) }
     var menuDe by remember { mutableStateOf<String?>(null) }
 
     Surface(
@@ -279,7 +281,7 @@ private fun CartaoCamadas(estado: EstadoCamadas, acoes: AcoesCamadas) {
                         ativa = c.id == estado.ativa,
                         sendoArrastada = sendoArrastada,
                         acoes = acoes,
-                        aoAbrirOpacidade = { opacidadeDe = c.id },
+                        aoAjustarOpacidade = { v -> ajuste = v?.let { c.id to it } },
                         aoAbrirMenu = { menuDe = c.id },
                         aoArrastar = { fase, dy ->
                             when (fase) {
@@ -299,9 +301,7 @@ private fun CartaoCamadas(estado: EstadoCamadas, acoes: AcoesCamadas) {
                             .zIndex(if (sendoArrastada) 1f else 0f)
                             .graphicsLayer { translationY = ty },
                         popups = {
-                            if (opacidadeDe == c.id) {
-                                PopupOpacidade(c, acoes, aoFechar = { opacidadeDe = null })
-                            }
+                            ajuste?.takeIf { it.first == c.id }?.let { IndicadorOpacidade(it.second) }
                             if (menuDe == c.id) {
                                 PopupMenuCamada(
                                     podeApagar = exibidas.size > 1,
@@ -360,7 +360,7 @@ private fun CartaoCamada(
     ativa: Boolean,
     sendoArrastada: Boolean,
     acoes: AcoesCamadas,
-    aoAbrirOpacidade: () -> Unit,
+    aoAjustarOpacidade: (Float?) -> Unit,
     aoAbrirMenu: () -> Unit,
     aoArrastar: (FaseArraste, Float) -> Unit,
     modifier: Modifier,
@@ -446,13 +446,7 @@ private fun CartaoCamada(
             Spacer(Modifier.width(4.dp))
             Miniatura(c, ativa, Modifier.size(56.dp, 40.dp))
             Spacer(Modifier.width(2.dp))
-            BotaoCanetaOuDedo(
-                descricao = if (c.oculta) "Mostrar ${c.nome}" else "Ocultar ${c.nome}",
-                aoDedo = { acoes.definirOculta(c.id, !c.oculta) },
-                aoCaneta = aoAbrirOpacidade,
-            ) {
-                IconeOlho(aberto = !c.oculta, opacidade = c.opacidade)
-            }
+            BotaoOlho(c, acoes, aoAjustarOpacidade)
             BotaoCanetaOuDedo(
                 descricao = if (c.travada) "Destravar ${c.nome}" else "Travar ${c.nome}",
                 aoDedo = { acoes.definirTravada(c.id, !c.travada) },
@@ -462,6 +456,101 @@ private fun CartaoCamada(
             }
         }
         popups()
+    }
+}
+
+/** Quanto a ponta anda (subindo ou descendo) para a opacidade mudar 5%. */
+private val DP_POR_PASSO = 8.dp
+
+/**
+ * O olho: tocar (dedo ou caneta) oculta/mostra. Caneta segurando entra no ajuste de opacidade:
+ * sem tirar a ponta, subir aumenta e descer diminui, de 5 em 5% ([DP_POR_PASSO] por passo), como o
+ * tamanho com o botão 3. [aoAjustar] recebe o valor enquanto ajusta e null ao soltar.
+ */
+@Composable
+private fun BotaoOlho(c: InfoCamada, acoes: AcoesCamadas, aoAjustar: (Float?) -> Unit) {
+    val tokens = LocalTokensVisual.current
+    val tatil = LocalHapticFeedback.current
+    val atual by rememberUpdatedState(c)
+    val ajustar by rememberUpdatedState(aoAjustar)
+    val descricao = if (c.oculta) "Mostrar ${c.nome}" else "Ocultar ${c.nome}"
+    Box(
+        Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(50))
+            .semantics {
+                contentDescription = descricao
+                onClick { acoes.definirOculta(atual.id, !atual.oculta); true }
+            }
+            .pointerInput(c.id) {
+                val passo = DP_POR_PASSO.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val caneta = down.ehCaneta()
+                    var soltou = false
+                    var saiu = false
+                    // Caneta: espera segurar; dedo: só o toque.
+                    val limite = if (caneta) viewConfiguration.longPressTimeoutMillis else Long.MAX_VALUE
+                    withTimeoutOrNull(limite) {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id }
+                            if (ch == null) { saiu = true; break }
+                            ch.consume()
+                            if (!ch.pressed) {
+                                soltou = ch.position.x in 0f..size.width.toFloat() && ch.position.y in 0f..size.height.toFloat()
+                                saiu = !soltou
+                                break
+                            }
+                            if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop * 2) { saiu = true; break }
+                        }
+                    }
+                    when {
+                        soltou -> acoes.definirOculta(atual.id, !atual.oculta)
+                        saiu -> {
+                            // Engole o resto do gesto.
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                ev.changes.forEach { it.consume() }
+                                if (ev.changes.none { it.pressed }) break
+                            }
+                        }
+                        else -> {
+                            // Caneta segurou: ajuste subindo/descendo a ponta.
+                            tatil.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val inicial = atual.opacidade
+                            var valor = inicial
+                            ajustar(valor)
+                            var y0 = down.position.y
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id }
+                                if (ch == null || !ch.pressed) break
+                                ch.consume()
+                                // Para cima (y menor) aumenta.
+                                val passos = ((y0 - ch.position.y) / passo).roundToInt()
+                                val novo = ((inicial * 20f).roundToInt() + passos).coerceIn(0, 20) / 20f
+                                if (novo != valor) {
+                                    valor = novo
+                                    acoes.definirOpacidade(atual.id, novo)
+                                    ajustar(novo)
+                                }
+                                // Passou do fim: o ponto de partida acompanha, para voltar responder na hora.
+                                val fim = (inicial * 20f).roundToInt()
+                                if (fim + passos > 20) y0 = ch.position.y + (20 - fim) * passo
+                                if (fim + passos < 0) y0 = ch.position.y - fim * passo
+                            }
+                            ajustar(null)
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
+            IconeOlho(aberto = !c.oculta, opacidade = c.opacidade)
+        }
     }
 }
 
@@ -519,42 +608,39 @@ private fun SuperficiePopup(conteudo: @Composable () -> Unit) {
     ) { conteudo() }
 }
 
-/** O deslizador de opacidade, ao lado do cartão da camada. Muda ao vivo, de 5 em 5%. */
+/**
+ * Mini indicador ao lado do cartão enquanto a caneta ajusta a opacidade: trilho vertical cheio
+ * até o valor e o número embaixo (como o do tamanho da ponta). Não pega toque.
+ */
 @Composable
-private fun PopupOpacidade(c: InfoCamada, acoes: AcoesCamadas, aoFechar: () -> Unit) {
+private fun IndicadorOpacidade(valor: Float) {
     val tokens = LocalTokensVisual.current
     val folga = with(LocalDensity.current) { 8.dp.roundToPx() }
-    var valor by remember(c.id) { mutableFloatStateOf(c.opacidade) }
+    val f by animateFloatAsState(valor, label = "indicadorOpacidade", animationSpec = spring(stiffness = 900f))
     Popup(
         popupPositionProvider = remember(folga) { AEsquerda(folga) },
-        onDismissRequest = aoFechar,
-        properties = PopupProperties(focusable = true),
+        properties = PopupProperties(focusable = false, clippingEnabled = false),
     ) {
         SuperficiePopup {
-            Row(
-                Modifier.width(260.dp).padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.width(56.dp).height(196.dp).padding(top = 16.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    "${(valor * 100f).roundToInt()}%",
-                    fontSize = 14.sp,
-                    color = tokens.textoPrincipal,
-                    modifier = Modifier.width(44.dp),
-                )
-                Slider(
-                    value = valor,
-                    onValueChange = {
-                        val v = (it * 20f).roundToInt() / 20f
-                        if (v != valor) { valor = v; acoes.definirOpacidade(c.id, v) }
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = tokens.acento,
-                        activeTrackColor = tokens.acento,
-                        inactiveTrackColor = tokens.borda,
-                    ),
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "Opacidade da camada ${c.nome}" },
-                )
+                Canvas(Modifier.weight(1f).width(24.dp).semantics { contentDescription = "Opacidade ${(valor * 100f).roundToInt()}%" }) {
+                    val meia = 3.dp.toPx()
+                    val cx = size.width / 2f
+                    val topo = 10.dp.toPx()
+                    val base = size.height - 10.dp.toPx()
+                    val y = base - f * (base - topo)
+                    val r = androidx.compose.ui.geometry.CornerRadius(meia)
+                    drawRoundRect(tokens.borda, Offset(cx - meia, topo), Size(2 * meia, base - topo), r)
+                    drawRoundRect(tokens.acento, Offset(cx - meia, y), Size(2 * meia, base - y), r)
+                    drawCircle(Color.Black.copy(alpha = 0.12f), 10.dp.toPx(), Offset(cx, y + 1.dp.toPx()))
+                    drawCircle(Color.White, 9.5.dp.toPx(), Offset(cx, y))
+                    drawCircle(tokens.acento, 9.5.dp.toPx(), Offset(cx, y), style = Stroke(2.dp.toPx()))
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("${(valor * 100f).roundToInt()}%", fontSize = 13.sp, color = tokens.textoPrincipal)
             }
         }
     }
