@@ -46,6 +46,8 @@ class DadosTest {
                 Props(Afim(1.5f, 0.1f, -0.1f, 1.5f, 33f, -44f), cor = -1, apagado = true)),
             Registro.Altera(IdElemento(A, 1), Versao(2, B), Props(Afim.translacao(3f, 4f), cor = 0x66FFFF00)),
             Registro.Meta("fundo", "quadriculado ç", Versao(3, A)),
+            Registro.NaCamada(IdElemento(A, 1), Versao(4, B), "1a2b:7"),
+            Registro.NaCamada(IdElemento(B, 2), Versao(5, A), "base"),
         )
         for (r in regs) assertEquals(r, Codec.decodificar(Codec.codificar(r)))
     }
@@ -131,6 +133,9 @@ class DadosTest {
         repeat(20) { ed.transformar(ids, Afim.translacao(1f, 0f)) }
         ed.apagar(ids.take(5))
         ed.definirMeta("fundo", "linhas")
+        val camada = ed.criarCamada("Tinta")
+        ed.moverParaCamada(ids.drop(25), camada)
+        ed.definirOpacidade(camada, 0.5f)
         // Registros de outro aparelho na mesma pasta não podem ser tocados.
         Repositorio(pasta, B).anexar(listOf(Registro.Meta("outra", "coisa", Versao(1, B))))
 
@@ -144,6 +149,8 @@ class DadosTest {
         assertEquals(25, depois.quantidadeVisivel)
         assertEquals("linhas", depois.meta("fundo"))
         assertEquals("coisa", depois.meta("outra"))
+        assertEquals(antes.camadas, depois.camadas)
+        assertEquals(ids.drop(25).toSet(), depois.elementosDaCamada(camada).map { it.id }.toSet())
         val bytesDepois = repo.logs().filter { it.name.startsWith("%016x".format(A)) }.sumOf { it.length() }
         assertTrue("$bytesDepois < $bytesAntes", bytesDepois < bytesAntes)
         assertEquals(1, repo.logs().count { it.name.startsWith("%016x".format(A)) })

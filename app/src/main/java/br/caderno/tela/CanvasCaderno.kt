@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -39,6 +40,8 @@ import br.caderno.dados.Anexos
 import br.caderno.dados.Codec
 import br.caderno.dados.SessaoCaderno
 import br.caderno.modelo.Afim
+import br.caderno.modelo.Camada
+import br.caderno.modelo.Camadas
 import br.caderno.modelo.Alca
 import br.caderno.modelo.Alteracao
 import br.caderno.modelo.Borracha
@@ -105,6 +108,18 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Chamado quando o estado de desfazer/refazer muda. */
     var aoMudarHistorico: () -> Unit = {}
+
+    /** As camadas (ou quem está nelas, ou a ativa) mudaram. */
+    var aoMudarCamadas: () -> Unit = {}
+
+    /** O que está desenhado mudou (para refazer as miniaturas das camadas). */
+    var aoMudarConteudo: () -> Unit = {}
+
+    /** Recado curto para o usuário (ex.: a camada ativa está travada). */
+    var aoAvisar: (String) -> Unit = {}
+
+    /** O botão "Camada" do menu da seleção foi tocado: escolher para onde levar a seleção. */
+    var aoEscolherCamadaDaSelecao: () -> Unit = {}
 
     // --- Gesto em andamento ---
     private enum class Acao { NENHUMA, TRACO, BORRACHA, LACO, ALCA, ENGOLIR }
@@ -184,6 +199,12 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         encerrarSelecao(voltarParaCaneta = false)
         sessao = s
         s.editor.aoMudarHistorico = { aoMudarHistorico() }
+        s.editor.aoMudarCamadas = {
+            // Desfazer pode apagar a camada ativa: passa para uma que existe.
+            s.editor.camadaAtiva = s.cena.camadaValida(s.editor.camadaAtiva)
+            aoMudarCamadas()
+        }
+        s.editor.camadaAtiva = s.cena.camadaValida(null)
         camada.definirCena(s.cena, tinta, Anexos(s.pasta))
         estado.fundo = Fundo.doCodigo(s.cena.meta("fundo"))
         camada.fundo = estado.fundo
@@ -191,6 +212,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         camada.papel = estado.papel
         estado.zoomPorcento = (viewport.zoomRelativo * 100).roundToInt()
         aoMudarHistorico()
+        aoMudarCamadas()
     }
 
     /** Solta o caderno aberto (ao trocar de caderno): até o próximo [conectar], a caneta não desenha. */
@@ -200,6 +222,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         sessao = null
         camada.definirCena(null)
         aoMudarHistorico()
+        aoMudarCamadas()
     }
 
     override fun onDetachedFromWindow() {
@@ -219,6 +242,88 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             // Só solta a malha de quem foi apagado: o que sai da tela por troca de página volta já já.
             if (a.depois == null && c?.elemento(a.id)?.visivel != true) camada.tinta.remover(a.id)
         }
+        if (alteracoes.isNotEmpty()) aoMudarConteudo()
+    }
+
+    // ------------------------------------------------------------------ camadas
+
+    /** As camadas do caderno aberto, de baixo para cima. */
+    val camadas: List<Camada> get() = editor?.cena?.camadas.orEmpty()
+
+    /** A camada em que se desenha agora. */
+    val camadaAtiva: String get() = editor?.camadaAtiva ?: Camadas.BASE
+
+    fun escolherCamada(id: String) {
+        val ed = editor ?: return
+        val nova = ed.cena.camadaValida(id)
+        if (nova == ed.camadaAtiva) return
+        encerrarSelecao(voltarParaCaneta = false)
+        ed.camadaAtiva = nova
+        aoMudarCamadas()
+    }
+
+    fun criarCamada() {
+        val ed = editor ?: return
+        encerrarSelecao(voltarParaCaneta = false)
+        ed.criarCamada()
+        aoMudarCamadas()
+    }
+
+    /** Apaga a camada e o que é dela (com desfazer). Devolve quantos elementos foram junto, -1 se não apagou. */
+    fun apagarCamada(id: String): Int {
+        val ed = editor ?: return -1
+        encerrarSelecao(voltarParaCaneta = false)
+        val n = ed.apagarCamada(id)
+        aoMudarCamadas()
+        return n
+    }
+
+    fun quantosNaCamada(id: String) = editor?.quantosNaCamada(id) ?: 0
+
+    fun renomearCamada(id: String, nome: String) { editor?.renomearCamada(id, nome) }
+
+    fun definirOculta(id: String, oculta: Boolean) {
+        if (oculta && id == camadaAtiva) encerrarSelecao(voltarParaCaneta = false)
+        editor?.definirOculta(id, oculta)
+    }
+
+    fun definirTravada(id: String, travada: Boolean) {
+        if (travada && id == camadaAtiva) encerrarSelecao(voltarParaCaneta = false)
+        editor?.definirTravada(id, travada)
+    }
+
+    fun definirOpacidade(id: String, opacidade: Float) { editor?.definirOpacidade(id, opacidade) }
+
+    /** Põe a camada na posição [posicao] de baixo para cima. */
+    fun reordenarCamada(id: String, posicao: Int) { editor?.reordenarCamada(id, posicao) }
+
+    /** Leva o que está selecionado para a camada [id] (e encerra a seleção). */
+    fun moverSelecaoParaCamada(id: String) {
+        val sel = selecao ?: return
+        val ed = editor ?: return
+        val ids = sel.ids
+        encerrarSelecao(voltarParaCaneta = false)
+        ed.moverParaCamada(ids, id)
+    }
+
+    /**
+     * A camada ativa aceita edição? Se não (oculta ou travada), avisa e devolve false: a caneta
+     * não desenha, não apaga e não seleciona.
+     */
+    private fun camadaAtivaEditavel(): Boolean {
+        val c = editor?.cena?.camada(camadaAtiva) ?: return true
+        if (c.editavel) return true
+        aoAvisar(if (c.oculta) "A camada \"${c.nome}\" está oculta" else "A camada \"${c.nome}\" está travada")
+        return false
+    }
+
+    /**
+     * Miniatura da camada [id] no que se vê agora: [largura] x [altura] px, fundo transparente.
+     * Mostra o conteúdo mesmo com a camada oculta (e sem a opacidade dela).
+     */
+    fun miniaturaCamada(id: String, largura: Int, altura: Int): Bitmap? {
+        val c = editor?.cena ?: return null
+        return camada.miniatura(c, id, areaVisivel(), largura, altura)
     }
 
     val podeDesfazer get() = editor?.podeDesfazer == true
@@ -366,6 +471,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     /** Põe um cartão de link para [destino] no meio da tela, já selecionado. */
     fun inserirLink(destino: Destino) {
         val ed = editor ?: return
+        if (!camadaAtivaEditavel()) return
         val lugar = Posicionamento.link(areaVisivel(), viewport.escala / densidade)
         val tr = lugar.transformacao
         val dono = ed.cena.paginaEm(tr.x(lugar.largura / 2f, lugar.altura / 2f), tr.y(lugar.largura / 2f, lugar.altura / 2f))
@@ -379,6 +485,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
      */
     fun inserirImagens(novas: List<NovaImagem>, selecionarNovas: Boolean, naPagina: Boolean = true) {
         val ed = editor ?: return
+        if (!camadaAtivaEditavel()) return
         val comDono = if (!naPagina) novas else novas.map { n ->
             val tr = n.transformacao
             n.copy(dono = ed.cena.paginaEm(tr.x(n.largura / 2f, n.altura / 2f), tr.y(n.largura / 2f, n.altura / 2f)))
@@ -390,6 +497,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     /** Põe um visualizador do PDF [anexo] no meio da tela, aberto na primeira página. */
     fun inserirVisor(anexo: String, paginasPt: List<Pair<Float, Float>>) {
         val ed = editor ?: return
+        if (!camadaAtivaEditavel()) return
         encerrarSelecao(voltarParaCaneta = false)
         val vis = areaVisivel()
         val lugar = Posicionamento.visor(paginasPt, vis.centroX, vis.centroY)
@@ -580,6 +688,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 abrirAnelNaTela(r.centerX(), r.centerY(), 0, paraSelecao = true)
                 return true
             }
+            BotaoSelecao.CAMADA -> { aoEscolherCamadaDaSelecao(); return true }
             null -> Unit
         }
         val tol = 22f * densidade / viewport.escala
@@ -596,7 +705,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private fun aoSegurarDedo() {
         if (dedoId < 0 || dedoMexeu || ponteirosNavegacao.size != 1 || acao != Acao.NENHUMA) return
         val ed = editor ?: return
-        val im = ed.cena.retangularEm(xMundo(dedoX), yMundo(dedoY)) ?: return
+        if (ed.cena.camada(ed.camadaAtiva)?.editavel != true) return
+        val im = ed.cena.retangularEm(xMundo(dedoX), yMundo(dedoY), ed.camadaAtiva) ?: return
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         selecionar(listOf(im.id))
         val sel = selecao ?: return
@@ -653,6 +763,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
         when {
             usandoBorracha(tipo) -> {
+                if (!camadaAtivaEditavel()) { acao = Acao.ENGOLIR; return }
                 acao = Acao.BORRACHA
                 editor?.abrirGrupo()
                 borrachaX = Float.NaN
@@ -662,6 +773,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 sobreposicao.invalidate()
             }
             estado.ferramenta == Ferramenta.LACO -> {
+                if (!camadaAtivaEditavel()) { acao = Acao.ENGOLIR; return }
                 acao = Acao.LACO
                 pontosLaco.clear()
                 pontosLaco += xMundo(x); pontosLaco += yMundo(y)
@@ -670,6 +782,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             else -> {
                 if (sessao == null) { acao = Acao.ENGOLIR; return }
                 if (tocarVisor(xMundo(x), yMundo(y), pelaBorda = false)) { acao = Acao.ENGOLIR; return }
+                if (!camadaAtivaEditavel()) { acao = Acao.ENGOLIR; return }
                 acao = Acao.TRACO
                 val p = e.getPressure(i)
                 pressao = p; pressaoMin = p; pressaoMax = p
@@ -891,9 +1004,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val px = x0 + (x - x0) * f
             val py = y0 + (y - y0) * f
             if (estado.modoBorracha == ModoBorracha.PARCIAL) {
-                ed.apagarParcial(px, py, r)
+                ed.apagarParcial(px, py, r, ed.camadaAtiva)
             } else {
-                val ids = Borracha.atingidos(ed.cena, px, py, r)
+                val ids = Borracha.atingidos(ed.cena, px, py, r, ed.camadaAtiva)
                 if (ids.isNotEmpty()) ed.apagar(ids)
             }
         }
@@ -907,7 +1020,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val poligono = pontosLaco.toFloatArray()
         pontosLaco.clear()
         if (ed == null) return
-        val ids = comFilhosNaTela(Laco.selecionar(ed.cena, poligono))
+        val ids = comFilhosNaTela(Laco.selecionar(ed.cena, poligono, ed.camadaAtiva))
         val sel = Selecao.de(ed.cena, ids) ?: return
         selecao = sel
         selecaoAbertaEmMs = SystemClock.uptimeMillis()
@@ -1166,7 +1279,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ desenho por cima
 
-    private enum class BotaoSelecao(val rotulo: String) { APAGAR("Apagar"), DUPLICAR("Duplicar"), COR("Cor") }
+    private enum class BotaoSelecao(val rotulo: String) { APAGAR("Apagar"), DUPLICAR("Duplicar"), COR("Cor"), CAMADA("Camada") }
 
     /** Cursor da borracha, laço sendo desenhado, seleção com alças e menu. */
     private inner class Sobreposicao(context: Context) : View(context) {
@@ -1399,7 +1512,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val c = sessao?.cena ?: return
             val delta = deltaVivo
             matrizDelta.setValues(floatArrayOf(delta.a, delta.c, delta.e, delta.b, delta.d, delta.f, 0f, 0f, 1f))
-            for (el in sel.ids.mapNotNull { c.elemento(it)?.takeIf { e -> e.visivel } }.sortedBy { it.chaveOrdem }) {
+            for (el in sel.ids.mapNotNull { c.elemento(it)?.takeIf { e -> e.visivel } }.sortedBy { c.chaveDesenho(it) }) {
                 camada.desenharElemento(canvas, el, matrizDelta)
             }
 
@@ -1507,6 +1620,22 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                     rectAux.set(cx - lado / 2f + desl, cy - lado / 2f + desl, cx + lado / 2f + desl, cy + lado / 2f + desl)
                     canvas.drawRoundRect(rectAux, rc, rc, fundoMenuSemSombra)
                     canvas.drawRoundRect(rectAux, rc, rc, iconeBotao)
+                }
+                BotaoSelecao.CAMADA -> {
+                    // Duas folhas em losango, uma sobre a outra.
+                    iconeBotao.color = corItem
+                    val w = 7f * d
+                    val h = 3.4f * d
+                    for (dy in floatArrayOf(2.2f * d, -2.2f * d)) {
+                        caminhoAux.reset()
+                        caminhoAux.moveTo(cx - w, cy + dy)
+                        caminhoAux.lineTo(cx, cy + dy - h)
+                        caminhoAux.lineTo(cx + w, cy + dy)
+                        caminhoAux.lineTo(cx, cy + dy + h)
+                        caminhoAux.close()
+                        if (dy < 0f) canvas.drawPath(caminhoAux, fundoMenuSemSombra)
+                        canvas.drawPath(caminhoAux, iconeBotao)
+                    }
                 }
                 BotaoSelecao.APAGAR -> {
                     iconeBotao.color = corItem

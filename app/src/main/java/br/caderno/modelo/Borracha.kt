@@ -25,9 +25,10 @@ object Borracha {
     }
 
     /** Traços visíveis que o círculo toca (borracha de traço inteiro). */
-    fun atingidos(cena: Cena, x: Float, y: Float, raio: Float): List<IdElemento> =
+    fun atingidos(cena: Cena, x: Float, y: Float, raio: Float, camada: String? = null): List<IdElemento> =
         cena.indice.consultar(Retangulo.centrado(x, y, raio)).filter { id ->
             val t = cena.traco(id) ?: return@filter false
+            if (camada != null && cena.camadaDe(id) != camada) return@filter false
             // O que é de uma página só se apaga onde se vê (dentro dela).
             cena.cortePermite(t, x, y) && toca(t, x, y, raio)
         }
@@ -157,12 +158,13 @@ object Borracha {
 object Laco {
     /**
      * Traços selecionados por um laço ([poligono] no mundo: x0, y0, x1, y1, ...):
-     * entra quem tem pelo menos metade das amostras dentro da volta.
+     * entra quem tem pelo menos metade das amostras dentro da volta. Com [camada], só os dela.
      */
-    fun selecionar(cena: Cena, poligono: FloatArray): List<IdElemento> {
+    fun selecionar(cena: Cena, poligono: FloatArray, camada: String? = null): List<IdElemento> {
         if (poligono.size < 6) return emptyList()
         val caixa = Geo.limitesPoligono(poligono)
         return cena.indice.consultar(caixa).filter { id ->
+            if (camada != null && cena.camadaDe(id) != camada) return@filter false
             when (val t = cena.elemento(id)) {
                 is Traco -> dentro(t, poligono)
                 is Retangular -> dentro(t, poligono)

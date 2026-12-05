@@ -55,6 +55,12 @@ import br.caderno.modelo.Registro
 import br.caderno.modelo.TipoNo
 import br.caderno.tela.CacheTinta
 import br.caderno.tela.CanvasCaderno
+import br.caderno.ui.AcoesCamadas
+import br.caderno.ui.EstadoCamadas
+import br.caderno.ui.InfoCamada
+import br.caderno.ui.PainelCamadas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import br.caderno.ui.AcoesArvore
 import br.caderno.ui.AcoesCanvas
 import br.caderno.ui.AcoesDialogoLink
@@ -108,6 +114,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var hudZoom: ComposeView
     private lateinit var hudFerramenta: FrameLayout
     private lateinit var faixaLugar: ComposeView
+    private lateinit var painelCamadas: ComposeView
+    /** O canvas e, à direita dele, o painel de camadas. */
+    private lateinit var areaCanvas: FrameLayout
+    private lateinit var estadoCamadas: EstadoCamadas
+    private val miniaturas = HashMap<String, ImageBitmap>()
+    private var miniaturasSujas = true
+    private var viewportDasMiniaturas: FloatArray? = null
+    private var ultimaVista: FloatArray? = null
+    private var ultimoAvisoMs = 0L
     private val estadoGaveta = EstadoGaveta()
     private var escolhendoLugar by mutableStateOf(false)
     private var sessao: SessaoCaderno? = null
@@ -218,6 +233,17 @@ class MainActivity : ComponentActivity() {
             if (s == null || !estadoGaveta.carregada) CartaoLink(CartaoLink.Icone.CADERNO, "…", "", true)
             else CartaoLink.de(link.destino, s.arvore)
         }
+        estadoCamadas = EstadoCamadas(prefs.getBoolean("camadas_recolhido", false))
+        canvas.aoMudarCamadas = { atualizarCamadas() }
+        canvas.aoMudarConteudo = { miniaturasSujas = true }
+        canvas.aoAvisar = { texto ->
+            val agora = android.os.SystemClock.uptimeMillis()
+            if (agora - ultimoAvisoMs > 1500L) {
+                ultimoAvisoMs = agora
+                Toast.makeText(this, texto, Toast.LENGTH_SHORT).show()
+            }
+        }
+        canvas.aoEscolherCamadaDaSelecao = { estadoCamadas.escolhendoParaSelecao = true }
         canvas.aoMudarHistorico = {
             estado.podeDesfazer = canvas.podeDesfazer
             estado.podeRefazer = canvas.podeRefazer
@@ -345,6 +371,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        painelCamadas = ComposeView(this).apply {
+            setContent {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
+                    PainelCamadas(estadoCamadas, acoesCamadas)
+                }
+            }
+        }
+        // O painel de camadas flutua por cima do canvas, no canto de cima à direita.
+        areaCanvas = FrameLayout(this).apply {
+            addView(canvas, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(painelCamadas, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reservarBordaDireita() }
+        }
+
         conteudo = FrameLayout(this)
         val dens = resources.displayMetrics.density
         raiz = Raiz().apply {
@@ -393,6 +433,7 @@ class MainActivity : ComponentActivity() {
                 if (primeiroFoco) {
                     primeiroFoco = false
                     barra.visibility = if (foco) View.GONE else View.VISIBLE
+                    painelCamadas.visibility = if (foco) View.GONE else View.VISIBLE
                     botaoSairFoco.visibility = if (foco) View.VISIBLE else View.GONE
                     return@collect
                 }
@@ -403,6 +444,13 @@ class MainActivity : ComponentActivity() {
             while (true) {
                 if (estado.diagnostico) estado.textoDiagnostico = canvas.textoDiagnostico()
                 delay(200)
+            }
+        }
+        lifecycleScope.launch {
+            // Miniaturas das camadas: refeitas quando o desenho muda ou a vista para de mexer.
+            while (true) {
+                delay(500)
+                atualizarMiniaturasSePreciso()
             }
         }
 
@@ -457,7 +505,10 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this, "Não consegui abrir o caderno: ${erro.message}", Toast.LENGTH_LONG).show()
                     return@abrir
                 }
+                // Lida antes de conectar: conectar já avisa o painel, que grava a ativa por cima.
+                val camadaSalva = prefs().getString("camada_$id", null)
                 canvas.conectar(sess, tinta)
+                camadaSalva?.let { canvas.escolherCamada(it) }
                 val vp = prefs().getString("vp_$id", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
                 when {
                     lugar != null -> canvas.irPara(lugar, animar = false)
@@ -917,11 +968,13 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Raiz da janela: além de conter tudo, abre a gaveta quando um dedo desliza para a direita
-     * a partir da borda esquerda (e não é palma, com a caneta por perto).
+     * a partir da borda esquerda, e o painel de camadas recolhido quando desliza para a esquerda
+     * a partir da borda direita do canvas (e não é palma, com a caneta por perto).
      */
     private inner class Raiz : FrameLayout(this@MainActivity) {
         private val dens = resources.displayMetrics.density
         private var naBorda = false
+        private var naBordaDireita = false
         private var tomou = false
         private var x0 = 0f
         private var y0 = 0f
@@ -933,8 +986,11 @@ class MainActivity : ComponentActivity() {
                     tomou = false
                     x0 = e.x
                     y0 = e.y
-                    naBorda = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
-                        e.x - paddingLeft <= BORDA_DP * dens && canvas.dedoNavegaria(e.eventTime)
+                    val dedo = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+                    naBorda = dedo && e.x - paddingLeft <= BORDA_DP * dens && canvas.dedoNavegaria(e.eventTime)
+                    naBordaDireita = !naBorda && dedo && estadoCamadas.recolhido &&
+                        painelCamadas.visibility == View.VISIBLE && naBordaDoCanvas(e.x, e.y) &&
+                        canvas.dedoNavegaria(e.eventTime)
                 }
                 MotionEvent.ACTION_MOVE -> if (naBorda) {
                     val dx = e.x - x0
@@ -946,10 +1002,32 @@ class MainActivity : ComponentActivity() {
                         return true
                     }
                     if (dy > PUXAO_DP * dens || dx < -PUXAO_DP * dens) naBorda = false
+                } else if (naBordaDireita) {
+                    val dx = e.x - x0
+                    val dy = abs(e.y - y0)
+                    if (-dx > PUXAO_DP * dens && -dx > 2 * dy) {
+                        naBordaDireita = false
+                        tomou = true
+                        acoesCamadas.definirRecolhido(false)
+                        return true
+                    }
+                    if (dy > PUXAO_DP * dens || dx > PUXAO_DP * dens) naBordaDireita = false
                 }
-                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> naBorda = false
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    naBorda = false
+                    naBordaDireita = false
+                }
             }
             return false
+        }
+
+        /** (x, y) da raiz está na faixa da borda direita do canvas (à esquerda da barra, se ela estiver lá)? */
+        private fun naBordaDoCanvas(x: Float, y: Float): Boolean {
+            val r = IntArray(2).also { getLocationInWindow(it) }
+            val a = IntArray(2).also { areaCanvas.getLocationInWindow(it) }
+            val direita = a[0] - r[0] + areaCanvas.width
+            val topo = a[1] - r[1]
+            return x <= direita && x >= direita - BORDA_DP * dens && y >= topo && y <= topo + areaCanvas.height
         }
 
         /** Depois de tomar o gesto, engole o resto dele. */
@@ -991,7 +1069,7 @@ class MainActivity : ComponentActivity() {
         layoutAplicado = l
         barra.animate().cancel()
         barra.alpha = 1f
-        (canvas.parent as? ViewGroup)?.removeView(canvas)
+        (areaCanvas.parent as? ViewGroup)?.removeView(areaCanvas)
         (barra.parent as? ViewGroup)?.removeView(barra)
         conteudo.removeAllViews()
         barra.translationX = 0f
@@ -1000,16 +1078,16 @@ class MainActivity : ComponentActivity() {
             LayoutBarra.TOPO -> conteudo.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(barra, LinearLayout.LayoutParams(MATCH, WRAP))
-                addView(canvas, LinearLayout.LayoutParams(MATCH, 0, 1f))
+                addView(areaCanvas, LinearLayout.LayoutParams(MATCH, 0, 1f))
             }, FrameLayout.LayoutParams(MATCH, MATCH))
             LayoutBarra.LATERAL_ESQUERDA, LayoutBarra.LATERAL_DIREITA -> conteudo.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                if (l == LayoutBarra.LATERAL_DIREITA) addView(canvas, LinearLayout.LayoutParams(0, MATCH, 1f))
+                if (l == LayoutBarra.LATERAL_DIREITA) addView(areaCanvas, LinearLayout.LayoutParams(0, MATCH, 1f))
                 addView(barra, LinearLayout.LayoutParams(WRAP, MATCH))
-                if (l == LayoutBarra.LATERAL_ESQUERDA) addView(canvas, LinearLayout.LayoutParams(0, MATCH, 1f))
+                if (l == LayoutBarra.LATERAL_ESQUERDA) addView(areaCanvas, LinearLayout.LayoutParams(0, MATCH, 1f))
             }, FrameLayout.LayoutParams(MATCH, MATCH))
             LayoutBarra.FLUTUANTE -> {
-                conteudo.addView(canvas, FrameLayout.LayoutParams(MATCH, MATCH))
+                conteudo.addView(areaCanvas, FrameLayout.LayoutParams(MATCH, MATCH))
                 conteudo.addView(barra, FrameLayout.LayoutParams(WRAP, WRAP))
                 barra.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> posicionarFlutuante() }
                 conteudo.post { posicionarFlutuante() }
@@ -1058,6 +1136,7 @@ class MainActivity : ComponentActivity() {
         }
 
         barra.animate().cancel()
+        painelCamadas.visibility = if (foco) View.GONE else View.VISIBLE
         if (foco) {
             botaoSairFoco.visibility = View.VISIBLE
             barra.animate()
@@ -1083,6 +1162,75 @@ class MainActivity : ComponentActivity() {
                 .setDuration(220L)
                 .start()
         }
+    }
+
+    // ------------------------------------------------------------------ camadas
+
+    private val acoesCamadas = object : AcoesCamadas {
+        override fun escolher(id: String) = canvas.escolherCamada(id)
+        override fun criar() = canvas.criarCamada()
+        override fun definirOculta(id: String, oculta: Boolean) = canvas.definirOculta(id, oculta)
+        override fun definirTravada(id: String, travada: Boolean) = canvas.definirTravada(id, travada)
+        override fun definirOpacidade(id: String, opacidade: Float) = canvas.definirOpacidade(id, opacidade)
+        override fun pedirApagar(id: String) {
+            val n = canvas.quantosNaCamada(id)
+            val c = estadoCamadas.lista.firstOrNull { it.id == id } ?: return
+            if (n == 0) canvas.apagarCamada(id) else estadoCamadas.confirmarApagar = c to n
+        }
+        override fun apagar(id: String) { canvas.apagarCamada(id) }
+        override fun reordenar(id: String, posicao: Int) = canvas.reordenarCamada(id, posicao)
+        override fun definirRecolhido(recolhido: Boolean) {
+            if (estadoCamadas.recolhido == recolhido) return
+            estadoCamadas.recolhido = recolhido
+            prefs().edit().putBoolean("camadas_recolhido", recolhido).apply()
+            reservarBordaDireita()
+        }
+        override fun moverSelecao(id: String) = canvas.moverSelecaoParaCamada(id)
+    }
+
+    /**
+     * Com o painel de camadas recolhido, tira do gesto de voltar do sistema o alto da borda direita
+     * do canvas (onde fica a alcinha), para o puxão da borda abrir o painel. O Android aceita até
+     * 200 dp por borda.
+     */
+    private fun reservarBordaDireita() {
+        if (!::areaCanvas.isInitialized) return
+        val d = resources.displayMetrics.density
+        val w = areaCanvas.width
+        areaCanvas.systemGestureExclusionRects =
+            if (estadoCamadas.recolhido && w > 0) {
+                listOf(android.graphics.Rect(w - (BORDA_DP * d).toInt(), 0, w, minOf(areaCanvas.height, (200 * d).toInt())))
+            } else emptyList()
+    }
+
+    /** Relê as camadas do canvas para o painel e guarda a ativa do caderno. */
+    private fun atualizarCamadas() {
+        val lista = canvas.camadas
+        miniaturas.keys.retainAll(lista.map { it.id }.toSet())
+        estadoCamadas.lista = lista.map { InfoCamada(it.id, it.nome, it.oculta, it.travada, it.opacidade, miniaturas[it.id]) }
+        estadoCamadas.ativa = canvas.camadaAtiva
+        if (idCaderno.isNotEmpty() && lista.isNotEmpty()) prefs().edit().putString("camada_$idCaderno", canvas.camadaAtiva).apply()
+        miniaturasSujas = true
+    }
+
+    private fun atualizarMiniaturasSePreciso() {
+        if (estado.modoFoco || canvas.width == 0) return
+        val vp = canvas.estadoViewport()
+        // Só refaz com a vista parada (igual à da última olhada), para não pesar durante o pan.
+        val parada = vp.contentEquals(ultimaVista)
+        ultimaVista = vp
+        if (!parada) return
+        if (!miniaturasSujas && vp.contentEquals(viewportDasMiniaturas)) return
+        miniaturasSujas = false
+        viewportDasMiniaturas = vp
+        val dens = resources.displayMetrics.density
+        val l = (58 * dens).toInt()
+        val a = (42 * dens).toInt()
+        for (c in canvas.camadas) {
+            val bmp = canvas.miniaturaCamada(c.id, l, a) ?: continue
+            miniaturas[c.id] = bmp.asImageBitmap()
+        }
+        estadoCamadas.lista = estadoCamadas.lista.map { it.copy(miniatura = miniaturas[it.id]) }
     }
 
     private fun sincronizarTema() {

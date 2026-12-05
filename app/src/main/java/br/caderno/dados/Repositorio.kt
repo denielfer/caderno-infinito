@@ -198,6 +198,7 @@ object Compactacao {
         for (p in cena.pendentes()) if (p.versao.disp == disp) saida += p
         for (m in cena.registrosMeta()) if (m.versao.disp == disp) saida += m
         for (d in cena.registrosDono()) if (d.versao.disp == disp) saida += d
+        for (c in cena.registrosCamada()) if (c.versao.disp == disp) saida += c
         return saida
     }
 
