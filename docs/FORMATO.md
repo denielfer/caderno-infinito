@@ -71,7 +71,7 @@ Um log só cresce: novos registros vão para o fim do segmento atual. Quando ele
 Notação: `var` = varint LEB128 sem sinal. `zz` = varint zigzag (com sinal). `f32` = IEEE-754.
 
 ```
-tipo u8            1 = Cria, 2 = Altera, 3 = Meta, 4 = CriaImagem, 5 = CriaLink
+tipo u8            1 = Cria, 2 = Altera, 3 = Meta, 4 = CriaImagem, 5 = CriaLink, 6 = CriaVisor, 7 = NaPagina
 versão             lamport var, aparelho i64
 
 Cria:   id (aparelho i64, n var)  z zz  estilo  props  entradas
@@ -79,6 +79,10 @@ Altera: id (aparelho i64, n var)  props
 Meta:   chave texto  valor texto              (texto = tamanho var + UTF-8)
 CriaImagem: id (aparelho i64, n var)  z zz  anexo texto  página zz  largura f32  altura f32  props
 CriaLink:   id (aparelho i64, n var)  z zz  destino texto  largura f32  altura f32  props
+CriaVisor:  id (aparelho i64, n var)  z zz  anexo texto  n var (1..100000)  [largura f32  altura f32] × n
+            largura f32  altura f32  props
+NaPagina:   id (aparelho i64, n var)  tem u8 (0 = solto, 1 = numa página)
+            [visor (aparelho i64, n var)  página var, se tem = 1]
 
 estilo:   pincel u8 (1 caneta, 2 marcador, 3 marca-texto, 4 lápis, 5 lápis sem pressão)  cor i32 (ARGB)
           tamanho f32 (unidades do mundo)  pressão máxima f32 (sensibilidade)
@@ -99,6 +103,8 @@ entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, 
   - `web:<url>`: endereço http ou https.
 
   O cartão não guarda o nome do destino: o app mostra o nome atual da árvore, então renomear o caderno ou a pasta atualiza o cartão. Destino na Lixeira, apagado ou de um tipo que o app não conhece aparece como cartão cinza e não abre. Os ids são os mesmos da árvore (letras, dígitos, `-` e `_`). A borracha não apaga links; como nas imagens, seleciona-se e apaga.
+- **Visualizador de PDF** (`CriaVisor`): mostra uma página do anexo por vez. O quadro ocupa (0, 0)–(largura, altura) nas coordenadas locais e tem o tamanho da 1ª página (1 ponto = 96/72 unidade). Cada página é encaixada nele sem distorcer e centrada. Logo abaixo, a 10 unidades, fica a faixa de navegação, com 56 de altura. O retângulo do elemento inclui a faixa. A lista guarda o tamanho de cada página em pontos, para o app (e o PC) saber onde cada página cai sem abrir o PDF. A página aberta é o `Meta` `visor.<id>.pagina` (a partir de 0; `<id>` como `<aparelho em hex>:<n>`). Fora do intervalo vale a mais próxima.
+- **Páginas donas** (`NaPagina`): diz a que página de visualizador um elemento pertence. É um registrador LWW por elemento, separado das props, então mover um elemento para dentro ou para fora de uma página grava um `NaPagina` novo. O elemento só aparece enquanto o visualizador existe, não está apagado e está naquela página, e o desenho dele é cortado na borda da página. Mover o visualizador grava um `Altera` para ele e para tudo o que é das páginas dele (também das fechadas). Apagar o visualizador não apaga os filhos: eles só deixam de aparecer. Como `Altera`, um `NaPagina` pode chegar antes do `Cria` do elemento ou do visualizador; a cena guarda e aplica quando ele chegar.
 - **Altura de desenho:** quem tem `z` maior fica por cima, seja traço, marca-texto, imagem, página de PDF ou link. Cada elemento novo recebe um `z` acima de todos os que já existem, então o que entra depois fica por cima. Empates se resolvem pelo id.
 
 ### Árvore de pastas e cadernos (fase 2)

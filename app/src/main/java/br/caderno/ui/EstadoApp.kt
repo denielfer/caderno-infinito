@@ -63,6 +63,9 @@ enum class PapelFundo(
 
 data class PdfPendente(val uri: android.net.Uri, val titulo: String?)
 
+/** Pedido para escolher a página de um visualizador de PDF ([atual] e [total] a partir de 0 / contagem). */
+data class EscolhaPagina(val visor: br.caderno.modelo.IdElemento, val atual: Int, val total: Int)
+
 /** O que a barra pede ao canvas. */
 interface AcoesCanvas {
     /** Abre a gaveta com a árvore de pastas e cadernos. */
@@ -180,6 +183,7 @@ class EstadoApp(private val prefs: SharedPreferences) {
     var ultimoZoomMs by mutableStateOf(0L)
     var nomeCadernoAtual by mutableStateOf("Meu caderno")
     var pdfPendente by mutableStateOf<PdfPendente?>(null)
+    var escolhaPagina by mutableStateOf<EscolhaPagina?>(null)
     var passoLink by mutableStateOf<PassoLink?>(null)
     var textoDiagnostico by mutableStateOf("")
 

@@ -49,7 +49,10 @@ import br.caderno.modelo.IdElemento
 import br.caderno.modelo.Laco
 import br.caderno.modelo.NovaImagem
 import br.caderno.modelo.Destino
+import br.caderno.modelo.Dono
 import br.caderno.modelo.Link
+import br.caderno.modelo.Visor
+import br.caderno.modelo.ZonaVisor
 import br.caderno.modelo.Posicionamento
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Selecao
@@ -209,10 +212,12 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Repassa à camada o que mudou na cena (chamado pelo editor). */
     fun aoMudarCena(alteracoes: List<Alteracao>) {
+        val c = editor?.cena
         for (a in alteracoes) {
             camada.invalidarArea(a.antes)
             camada.invalidarArea(a.depois)
-            if (a.depois == null) camada.tinta.remover(a.id)
+            // Só solta a malha de quem foi apagado: o que sai da tela por troca de página volta já já.
+            if (a.depois == null && c?.elemento(a.id)?.visivel != true) camada.tinta.remover(a.id)
         }
     }
 
@@ -362,15 +367,78 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     fun inserirLink(destino: Destino) {
         val ed = editor ?: return
         val lugar = Posicionamento.link(areaVisivel(), viewport.escala / densidade)
-        val id = ed.adicionarLink(destino, lugar.largura, lugar.altura, lugar.transformacao)
+        val tr = lugar.transformacao
+        val dono = ed.cena.paginaEm(tr.x(lugar.largura / 2f, lugar.altura / 2f), tr.y(lugar.largura / 2f, lugar.altura / 2f))
+        val id = ed.adicionarLink(destino, lugar.largura, lugar.altura, tr, dono)
         selecionar(listOf(id))
     }
 
-    /** Insere imagens num só passo de desfazer; com [selecionarNovas], já ficam selecionadas. */
-    fun inserirImagens(novas: List<NovaImagem>, selecionarNovas: Boolean) {
+    /**
+     * Insere imagens num só passo de desfazer; com [selecionarNovas], já ficam selecionadas. Com
+     * [naPagina], cada uma pertence à página de visualizador em que o centro dela cair.
+     */
+    fun inserirImagens(novas: List<NovaImagem>, selecionarNovas: Boolean, naPagina: Boolean = true) {
         val ed = editor ?: return
-        val ids = ed.adicionarImagens(novas)
+        val comDono = if (!naPagina) novas else novas.map { n ->
+            val tr = n.transformacao
+            n.copy(dono = ed.cena.paginaEm(tr.x(n.largura / 2f, n.altura / 2f), tr.y(n.largura / 2f, n.altura / 2f)))
+        }
+        val ids = ed.adicionarImagens(comDono)
         if (selecionarNovas) selecionar(ids) else encerrarSelecao(voltarParaCaneta = false)
+    }
+
+    /** Põe um visualizador do PDF [anexo] no meio da tela, aberto na primeira página. */
+    fun inserirVisor(anexo: String, paginasPt: List<Pair<Float, Float>>) {
+        val ed = editor ?: return
+        encerrarSelecao(voltarParaCaneta = false)
+        val vis = areaVisivel()
+        val lugar = Posicionamento.visor(paginasPt, vis.centroX, vis.centroY)
+        ed.adicionarVisor(anexo, paginasPt, lugar.largura, lugar.altura, lugar.transformacao)
+    }
+
+    /** Pede para escolher uma página: (visualizador, página aberta, total de páginas). */
+    var aoEscolherPagina: (IdElemento, Int, Int) -> Unit = { _, _, _ -> }
+
+    /** Abre a página [pagina] (a partir de 0) do visualizador [visor]. */
+    fun irParaPagina(visor: IdElemento, pagina: Int) {
+        val ed = editor ?: return
+        // O que estava selecionado pode ser da página que vai fechar.
+        encerrarSelecao(voltarParaCaneta = false)
+        ed.mudarPagina(visor, pagina)
+    }
+
+    /**
+     * Toque em (x, y) do mundo sobre um visualizador: os botões da faixa (caneta ou dedo) e, só
+     * com o dedo ([pelaBorda]), as bordas da página viram a página. Devolve true se tratou.
+     */
+    private fun tocarVisor(x: Float, y: Float, pelaBorda: Boolean): Boolean {
+        val ed = editor ?: return false
+        val v = ed.cena.visorEm(x, y) ?: return false
+        val inv = v.props.transformacao.inversa() ?: return false
+        val p = ed.cena.paginaAtual(v)
+        when (v.zonaEm(inv.x(x, y), inv.y(x, y), p)) {
+            ZonaVisor.FAIXA_ANTERIOR -> virarPagina(v, p - 1)
+            ZonaVisor.FAIXA_PROXIMA -> virarPagina(v, p + 1)
+            ZonaVisor.FAIXA_NUMERO -> aoEscolherPagina(v.id, p, v.numPaginas)
+            ZonaVisor.BORDA_ANTERIOR -> if (pelaBorda) virarPagina(v, p - 1) else return false
+            ZonaVisor.BORDA_PROXIMA -> if (pelaBorda) virarPagina(v, p + 1) else return false
+            ZonaVisor.PAGINA, null -> return false
+        }
+        return true
+    }
+
+    private fun virarPagina(v: Visor, p: Int) {
+        if (p !in 0 until v.numPaginas) return
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        irParaPagina(v.id, p)
+    }
+
+    /** [ids] mais o que está na tela nas páginas dos visualizadores entre eles (move junto). */
+    private fun comFilhosNaTela(ids: List<IdElemento>): List<IdElemento> {
+        val c = editor?.cena ?: return ids
+        val saida = LinkedHashSet(ids)
+        for (id in ids) if (c.elemento(id) is Visor) for (f in c.filhosDe(id)) if (c.naTela(f)) saida += f.id
+        return saida.toList()
     }
 
     /** A ferramenta mudou pela barra: some com a seleção se não for mais o laço. */
@@ -554,7 +622,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private fun selecionar(ids: List<IdElemento>) {
         val ed = editor ?: return
         encerrarSelecao(voltarParaCaneta = false)
-        val sel = Selecao.de(ed.cena, ids) ?: return
+        val sel = Selecao.de(ed.cena, comFilhosNaTela(ids)) ?: return
         if (estado.ferramenta != Ferramenta.LACO) estado.ferramenta = Ferramenta.LACO
         cursorBorracha = null
         selecao = sel
@@ -601,6 +669,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             }
             else -> {
                 if (sessao == null) { acao = Acao.ENGOLIR; return }
+                if (tocarVisor(xMundo(x), yMundo(y), pelaBorda = false)) { acao = Acao.ENGOLIR; return }
                 acao = Acao.TRACO
                 val p = e.getPressure(i)
                 pressao = p; pressaoMin = p; pressaoMax = p
@@ -736,9 +805,12 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 if (selecao != null) {
                     encerrarSelecao(voltarParaCaneta = true)
                 } else {
-                    editor?.cena?.linkEm(xMundo(dedoX), yMundo(dedoY))?.let { link ->
+                    val link = editor?.cena?.linkEm(xMundo(dedoX), yMundo(dedoY))
+                    if (link != null) {
                         cancelarSegurarDedo()
                         aoAbrirLink(link)
+                    } else if (tocarVisor(xMundo(dedoX), yMundo(dedoY), pelaBorda = true)) {
+                        cancelarSegurarDedo()
                     }
                 }
             }
@@ -786,7 +858,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val estilo = estilosEmAndamento.remove(idAndamento) ?: continue
             if (ed == null || stroke.inputs.isEmpty()) continue
             val entradas = Codec.quantizar(Tinta.entradasDe(stroke.inputs))
-            val id = ed.adicionar(estilo, entradas)
+            // O traço é da página de visualizador em que começou (se começou numa).
+            val dono: Dono? = if (entradas.tamanho > 0) ed.cena.paginaEm(entradas.xs[0], entradas.ys[0]) else null
+            val id = ed.adicionar(estilo, entradas, dono = dono)
             camada.tinta.colocar(id, stroke)
         }
         emAndamento.removeFinishedStrokes(strokes.keys)
@@ -833,7 +907,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val poligono = pontosLaco.toFloatArray()
         pontosLaco.clear()
         if (ed == null) return
-        val ids = Laco.selecionar(ed.cena, poligono)
+        val ids = comFilhosNaTela(Laco.selecionar(ed.cena, poligono))
         val sel = Selecao.de(ed.cena, ids) ?: return
         selecao = sel
         selecaoAbertaEmMs = SystemClock.uptimeMillis()
@@ -1298,7 +1372,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val c = sessao?.cena ?: return
             val delta = deltaVivo
             matrizDelta.setValues(floatArrayOf(delta.a, delta.c, delta.e, delta.b, delta.d, delta.f, 0f, 0f, 1f))
-            for (id in sel.ids) c.elemento(id)?.takeIf { it.visivel }?.let { camada.desenharElemento(canvas, it, matrizDelta) }
+            for (el in sel.ids.mapNotNull { c.elemento(it)?.takeIf { e -> e.visivel } }.sortedBy { it.chaveOrdem }) {
+                camada.desenharElemento(canvas, el, matrizDelta)
+            }
 
             val tr = delta.apos(sel.transformacao)
             val k = sel.cantos(tr)

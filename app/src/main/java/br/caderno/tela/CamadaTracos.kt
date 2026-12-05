@@ -5,15 +5,19 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RenderNode
 import android.view.View
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import br.caderno.Viewport
 import br.caderno.dados.Anexos
 import br.caderno.modelo.Cena
+import br.caderno.modelo.Afim
 import br.caderno.modelo.Elemento
+import br.caderno.modelo.FonteImagem
 import br.caderno.modelo.IdElemento
 import br.caderno.modelo.Imagem
+import br.caderno.modelo.Visor
 import br.caderno.modelo.Link
 import br.caderno.modelo.CartaoLink
 import br.caderno.modelo.Retangulo
@@ -43,6 +47,14 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     /** O que o cartão de um link mostra (o nome do destino vem da árvore, que muda sem o caderno mudar). */
     var cartaoDe: (Link) -> CartaoLink = { CartaoLink(CartaoLink.Icone.QUEBRADO, "", "", false) }
     private val desenhoLink = DesenhoLink()
+    private val desenhoVisor = DesenhoVisor()
+    private val corte = Path()
+
+    /**
+     * A página aberta de cada visualizador, como uma imagem (para o [CacheImagens]): mesmo id do
+     * visualizador, refeita quando a página ou a posição dele mudam.
+     */
+    private val paginasVisor = HashMap<IdElemento, Imagem>()
 
     /** A árvore mudou (renomear, mover para a Lixeira...): regrava os blocos que têm links. */
     fun invalidarLinks() {
@@ -77,7 +89,9 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             tracoLinha.color = v.corLinha
             if (desenhoLink.escuro != v.escuro) {
                 desenhoLink.escuro = v.escuro
+                desenhoVisor.escuro = v.escuro
                 invalidarLinks()
+                invalidarVisores()
             }
             invalidate()
         }
@@ -86,7 +100,14 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     fun definirAcentoLinks(cor: Int) {
         if (desenhoLink.acento == cor) return
         desenhoLink.acento = cor
+        desenhoVisor.acento = cor
         invalidarLinks()
+        invalidarVisores()
+    }
+
+    private fun invalidarVisores() {
+        val c = cena ?: return
+        for (v in c.visores) if (v.visivel) invalidarArea(v.limitesMundo)
     }
 
     /** true durante pan/pinça: não regrava blocos por causa do zoom (só no fim do gesto). */
@@ -124,6 +145,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             aoDescartar = { id -> c?.elemento(id)?.let { descartarArea(it.limitesMundo) } },
         )
         ocultos.clear()
+        paginasVisor.clear()
         for (b in blocos.values) b.node.discardDisplayList()
         blocos.clear()
         invalidate()
@@ -177,20 +199,77 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         for (id in ids) c.elemento(id)?.let { invalidarArea(it.limitesMundo) }
     }
 
-    /** Desenha um elemento avulso (seleção sendo arrastada) com uma transformação extra no mundo. */
+    /**
+     * Desenha um elemento avulso (seleção sendo arrastada) com uma transformação extra no mundo.
+     * O que é de uma página fica cortado nela; se o visualizador também está sendo arrastado
+     * (escondido aqui), o corte anda junto.
+     */
     fun desenharElemento(canvas: Canvas, el: Elemento, extraMundo: Matrix?) {
+        val c = cena
+        val v = c?.visorQueCorta(el)
+        val cortou = v != null
+        if (v != null) {
+            canvas.save()
+            caminhoPagina(v, c.dono(el.id)!!.pagina)
+            if (extraMundo != null && v.id in ocultos) corte.transform(extraMundo)
+            corte.transform(mundoParaTela)
+            canvas.clipPath(corte)
+        }
         when (el) {
             is Traco -> desenharTraco(canvas, el, extraMundo)
-            is Imagem, is Link -> {
+            is Imagem, is Link, is Visor -> {
                 matrizDe(el)
                 if (extraMundo != null) tmp.postConcat(extraMundo)
                 tmp.postConcat(mundoParaTela)
                 canvas.save()
                 canvas.concat(tmp)
-                if (el is Imagem) imagens.desenhar(canvas, el) else desenhoLink.desenhar(canvas, el as Link, cartaoDe(el))
+                when (el) {
+                    is Imagem -> imagens.desenhar(canvas, el)
+                    is Link -> desenhoLink.desenhar(canvas, el, cartaoDe(el))
+                    is Visor -> desenharVisorLocal(canvas, el)
+                    else -> Unit
+                }
                 canvas.restore()
             }
         }
+        if (cortou) canvas.restore()
+    }
+
+    /** [corte] = a página [pagina] de [v], no mundo. */
+    private fun caminhoPagina(v: Visor, pagina: Int) {
+        val k = v.cantosPagina(pagina)
+        corte.reset()
+        corte.moveTo(k[0], k[1])
+        for (j in 1 until 4) corte.lineTo(k[2 * j], k[2 * j + 1])
+        corte.close()
+    }
+
+    /** A página aberta de [v] como imagem, posta no mundo onde ela aparece. */
+    private fun paginaComoImagem(v: Visor): Imagem {
+        val c = cena!!
+        val p = c.paginaAtual(v)
+        val r = v.pagina(p)
+        val tr = v.props.transformacao.apos(Afim.translacao(r.esq, r.topo))
+        val atual = paginasVisor[v.id]
+        if (atual != null && atual.fonte.pagina == p && atual.props.transformacao == tr &&
+            atual.largura == r.largura && atual.altura == r.altura
+        ) return atual
+        return Imagem(
+            v.id, v.z, FonteImagem(v.anexo, p), r.largura, r.altura,
+            v.props.copy(transformacao = tr), v.versaoProps, v.versaoCria,
+        ).also { paginasVisor[v.id] = it }
+    }
+
+    /** Desenha o visualizador nas coordenadas locais dele: a página aberta e a faixa embaixo. */
+    private fun desenharVisorLocal(canvas: Canvas, v: Visor) {
+        val c = cena ?: return
+        val p = c.paginaAtual(v)
+        val r = v.pagina(p)
+        canvas.save()
+        canvas.translate(r.esq, r.topo)
+        imagens.desenhar(canvas, paginaComoImagem(v))
+        canvas.restore()
+        desenhoVisor.desenharFaixa(canvas, v, p)
     }
 
     private fun matrizDe(el: Elemento) {
@@ -285,17 +364,35 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     /** Pede às imagens perto da tela a resolução certa e solta as que estão longe, se faltar memória. */
     private fun atualizarImagens(c: Cena, visivel: Retangulo) {
         val perto = visivel.expandir(maxOf(visivel.largura, visivel.altura) * 0.5f)
-        if (c.imagens.isEmpty()) return
+        if (c.imagens.isEmpty() && c.visores.isEmpty()) return
         val ids = HashSet<IdElemento>()
         for (im in c.imagens) {
-            if (!im.visivel || !im.limitesMundo.intersecta(perto)) continue
+            if (!c.naTela(im) || !im.limitesMundo.intersecta(perto)) continue
             imagens.atualizar(im, visivel, viewport.escala, navegando)
             ids += im.id
+        }
+        for (v in c.visores) {
+            if (!v.visivel || !v.limitesMundo.intersecta(perto)) continue
+            imagens.atualizar(paginaComoImagem(v), visivel, viewport.escala, navegando)
+            ids += v.id
         }
         imagens.aparar(ids)
     }
 
     private fun desenharDireto(canvas: Canvas, el: Elemento) {
+        val v = cena?.visorQueCorta(el)
+        if (v == null) {
+            desenharSemCorte(canvas, el)
+            return
+        }
+        canvas.save()
+        caminhoPagina(v, cena!!.dono(el.id)!!.pagina)
+        canvas.clipPath(corte)
+        desenharSemCorte(canvas, el)
+        canvas.restore()
+    }
+
+    private fun desenharSemCorte(canvas: Canvas, el: Elemento) {
         val t = when (el) {
             is Traco -> el
             is Imagem -> {
@@ -311,6 +408,14 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 canvas.save()
                 canvas.concat(tmp)
                 desenhoLink.desenhar(canvas, el, cartaoDe(el))
+                canvas.restore()
+                return
+            }
+            is Visor -> {
+                matrizDe(el)
+                canvas.save()
+                canvas.concat(tmp)
+                desenharVisorLocal(canvas, el)
                 canvas.restore()
                 return
             }

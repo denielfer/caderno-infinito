@@ -5,6 +5,7 @@ import br.caderno.modelo.Imagem
 import br.caderno.modelo.Link
 import br.caderno.modelo.Registro
 import br.caderno.modelo.Traco
+import br.caderno.modelo.Visor
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
@@ -187,6 +188,7 @@ object Compactacao {
                     is Traco -> Registro.Cria(t.id, t.versaoCria, t.z, t.estilo, t.entradas, t.props)
                     is Imagem -> Registro.CriaImagem(t.id, t.versaoCria, t.z, t.fonte, t.largura, t.altura, t.props)
                     is Link -> Registro.CriaLink(t.id, t.versaoCria, t.z, t.destino, t.largura, t.altura, t.props)
+                    is Visor -> Registro.CriaVisor(t.id, t.versaoCria, t.z, t.anexo, t.paginasPt, t.largura, t.alturaQuadro, t.props)
                 }
             }
             if (t.versaoProps.disp == disp && t.versaoProps != t.versaoCria) {
@@ -195,6 +197,7 @@ object Compactacao {
         }
         for (p in cena.pendentes()) if (p.versao.disp == disp) saida += p
         for (m in cena.registrosMeta()) if (m.versao.disp == disp) saida += m
+        for (d in cena.registrosDono()) if (d.versao.disp == disp) saida += d
         return saida
     }
 
