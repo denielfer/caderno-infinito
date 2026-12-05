@@ -34,6 +34,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import android.provider.Settings
 import br.caderno.dados.Anexos
+import br.caderno.sinc.ControleSinc
 import br.caderno.dados.Importador
 import br.caderno.dados.ModoJogo
 import br.caderno.dados.Repositorio
@@ -110,6 +111,9 @@ class MainActivity : ComponentActivity() {
     private var sessao: SessaoCaderno? = null
     private var sessaoArvore: SessaoArvore? = null
     private var idCaderno = ""
+
+    /** Cópia no PC (fase 5): sincroniza ao abrir, depois de editar e ao sair. */
+    private var sinc: ControleSinc? = null
     private var disp = 0L
     private val principal by lazy { Handler(Looper.getMainLooper()) }
     private val fundo = Executors.newSingleThreadExecutor { r -> Thread(r, "arquivos-arvore") }
@@ -214,6 +218,7 @@ class MainActivity : ComponentActivity() {
         canvas.aoMudarHistorico = {
             estado.podeDesfazer = canvas.podeDesfazer
             estado.podeRefazer = canvas.podeRefazer
+            sinc?.agendar()
         }
 
         barra = ComposeView(this).apply {
@@ -391,6 +396,10 @@ class MainActivity : ComponentActivity() {
         if (disp == 0L) {
             disp = Random.nextLong().let { if (it == 0L) 1L else it }
             prefs.edit().putLong("disp", disp).apply()
+        }
+        sinc = ControleSinc(this, disp, principal) { aplicarBaixados(it) }.also {
+            estado.sinc = it.estado
+            estado.acoesSinc = it
         }
         estadoGaveta.pastasAbertas = prefs.getStringSet("pastas_abertas", emptySet())!!.toSet()
         if (savedInstanceState == null && ehCompartilhamento(intent)) compartilhadoPendente = intent
@@ -577,6 +586,7 @@ class MainActivity : ComponentActivity() {
             estadoGaveta.arvore = it
             atualizarNomeCadernoAtual()
             canvas.camada.invalidarLinks()
+            sinc?.agendar()
         }
         s.abrir { erro ->
             if (erro != null) {
@@ -593,7 +603,19 @@ class MainActivity : ComponentActivity() {
             atualizarNomeCadernoAtual()
             canvas.camada.invalidarLinks()
             if (!s.arvore.ativo(idCaderno)) abrirOutroCaderno()
+            sinc?.sincronizarAgora()
         }
+    }
+
+    /**
+     * Chegaram arquivos do PC (a cópia voltando para um tablet novo, por exemplo): relê a
+     * árvore, que mostra os cadernos que vieram, e o caderno aberto, se algo dele chegou.
+     */
+    private fun aplicarBaixados(caminhos: List<String>) {
+        if (caminhos.any { it.startsWith("cadernos/$idCaderno/") }) abrirCaderno(idCaderno)
+        sessaoArvore?.fechar()
+        estadoGaveta.carregada = false
+        carregarArvore()
     }
 
     private fun atualizarNomeCadernoAtual() {
@@ -1054,12 +1076,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         modoJogo.ativar()
+        if (estadoGaveta.carregada) sinc?.sincronizarAgora()
     }
 
     override fun onPause() {
         super.onPause()
         modoJogo.restaurar()
         salvarViewport()
+        sinc?.sincronizarAgora()
     }
 
     override fun onDestroy() {
@@ -1067,6 +1091,7 @@ class MainActivity : ComponentActivity() {
         canvas.camada.fechar()
         sessao?.fechar()
         sessaoArvore?.fechar()
+        sinc?.fechar()
         fundo.shutdown()
     }
 

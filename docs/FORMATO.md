@@ -143,11 +143,52 @@ Ordem na tela: pastas antes, depois por nome (pt-BR, sem diferenciar maiúsculas
 
 ## Sincronização com o PC (fase 5)
 
-Como nenhum arquivo tem dois escritores, sincronizar é só **copiar os arquivos que faltam ou cresceram**, nos dois sentidos, e propagar a remoção dos segmentos que a compactação apagou. A mescla acontece ao abrir o caderno.
+Como nenhum arquivo tem dois escritores, sincronizar é só **copiar os arquivos que faltam ou cresceram** e apagar os que sumiram. A mescla acontece ao abrir o caderno, como sempre.
 
-- **Transporte escolhido:** um depósito simples no PC, no app de bandeja que já faz isso para outro app (rede local, pareamento por código). O protocolo é listar os arquivos com tamanho/hash e mandar só o que falta, com retomada para PDFs grandes. Os dados continuam na pasta privada do app no tablet.
+### O que foi decidido
+
+- **O PC é uma cópia de segurança.** Só o tablet escreve; o PC guarda. Um tablet novo (ou o app reinstalado) pareia de novo e baixa tudo.
+- **Só na rede de casa**, pelo Hub do PC (o app de bandeja), que já pareia aparelhos por código. HTTP simples na porta 8766; a chave do pareamento vai no cabeçalho `Authorization`.
+- **Automática:** ao abrir o app (depois de carregar a árvore), 5 s depois da última edição, ao sair do app e pelo botão **Sincronizar agora**. Se o PC não responde, uma tarefa do Android (`JobScheduler`) tenta de novo quando houver Wi-Fi, com espera crescente, mesmo com o app fechado.
 - **Plano B: Syncthing.** O formato funciona com ele sem mudar nada. Só que o app oficial para Android foi descontinuado em dezembro de 2024 (o fork da comunidade continua vivo), ele não alcança a pasta privada de outro app (os cadernos teriam de ir para o armazenamento compartilhado, com a permissão de acesso a todos os arquivos) e é lento com muitos arquivos pequenos nesse armazenamento.
-- **Ler no PC:** o depósito do PC pode ler os logs com o formato acima e exportar PDF/SVG. Um visualizador de PC só precisa desse formato, sem o Jetpack Ink.
+- **Ler no PC:** a cópia no PC tem os mesmos arquivos, no formato acima; um visualizador ou exportador de PDF/SVG no PC só precisa desse formato, sem o Jetpack Ink.
+
+### O que vai
+
+Tudo de `arvore/` e `cadernos/` dentro da pasta privada do app, com o caminho relativo como nome (`cadernos/<uuid>/registros/<aparelho>-000001.log`). Ficam de fora os `*.tmp` (arquivos pela metade) e nomes que o Hub recusaria.
+
+### Protocolo (no Hub: `/sinc/v1/acervo/meu-caderno/...`)
+
+| Pedido | Faz |
+|---|---|
+| `GET .../` | lista `{caminho, tamanho, sha256}` de todos os arquivos |
+| `GET .../<caminho>?desde=N` | os bytes de N até o fim, com `X-Tamanho` e `X-Sha256` do arquivo inteiro |
+| `PUT .../<caminho>?desde=0` | troca o arquivo pelo corpo |
+| `PUT .../<caminho>?desde=N` | acrescenta o corpo se o PC tem exatamente N bytes (e, com `X-Sha256-Anterior`, se o hash deles bater); senão 409 com o que ele tem |
+| `DELETE .../<caminho>` | apaga |
+
+Cada `PUT` leva no máximo 4 MB; arquivos maiores vão em pedaços (o Hub aceita até 16 MB por pedido). O Hub guarda o estado do SHA-256 de cada arquivo, então acrescentar não relê o arquivo inteiro.
+
+### Como o tablet decide (`sinc/PlanoSinc`, Kotlin puro)
+
+O tablet guarda, por arquivo, como ele estava da última vez que os dois concordaram (**visto**: tamanho, data de modificação, SHA-256), em `noBackupFilesDir/sinc.json` (fora do backup do Android, com a chave).
+
+| Aqui | No PC | Visto | Ação |
+|---|---|---|---|
+| existe | não existe | — | manda inteiro |
+| igual ao visto | igual ao visto | sim | nada |
+| maior | menor | — | manda só o fim (logs conferem o começo pelo hash; anexos não, porque nunca mudam) |
+| mesmo tamanho | mesmo tamanho | diferente ou não | compara o SHA-256; se diferente, manda inteiro (o tablet vale) |
+| menor | maior | — | manda inteiro (fim estragado cortado aqui) |
+| não existe | existe | sim | apaga no PC (compactação, Lixeira esvaziada) |
+| não existe | existe | não | baixa (é a cópia voltando) |
+| não existe | log deste aparelho | — | apaga no PC (um log próprio que sumiu nunca volta) |
+
+- Os envios vêm antes dos downloads, e `arvore/` antes de `cadernos/`: se a conexão cai no meio de uma restauração, a árvore já conhece os cadernos que chegaram.
+- Os vistos são salvos a cada 25 arquivos e no fim, também quando dá erro. Sem isso, um arquivo enviado e depois apagado aqui voltaria do PC.
+- Os arquivos podem estar sendo escritos durante a sincronização: cada envio lê só até o tamanho visto na listagem (o resto vai na próxima). Um arquivo que some no meio é pulado.
+- Download: num `.tmp` ao lado, que continua de onde parou se a conexão cair; conferido pelo SHA-256 e só então renomeado. Depois disso o app relê a árvore (e o caderno aberto, se algo dele chegou).
+- **Desligar** esquece a chave, mas mantém os vistos: num novo pareamento, o que foi apagado aqui enquanto isso também some do PC.
 
 ## Fontes consultadas
 

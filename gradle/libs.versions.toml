@@ -7,6 +7,7 @@ composeBom = "2026.06.01"
 ink = "1.0.0"
 motionPrediction = "1.0.1"
 junit = "4.13.2"
+json = "20250517"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -21,6 +22,7 @@ ink-rendering = { module = "androidx.ink:ink-rendering", version.ref = "ink" }
 ink-strokes = { module = "androidx.ink:ink-strokes", version.ref = "ink" }
 input-motionprediction = { module = "androidx.input:input-motionprediction", version.ref = "motionPrediction" }
 junit = { module = "junit:junit", version.ref = "junit" }
+json = { module = "org.json:json", version.ref = "json" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

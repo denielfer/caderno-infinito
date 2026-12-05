@@ -74,7 +74,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Ajustes globais do app: estilo visual, tema, posição da barra, caneta e diagnóstico. */
+/** Ajustes globais do app: estilo visual, tema, posição da barra, caneta, cópia no PC e diagnóstico. */
 @Composable
 fun DialogoAjustes(estado: EstadoApp, acoes: AcoesCanvas, aoFechar: () -> Unit) {
     val tokens = LocalTokensVisual.current
@@ -110,6 +110,9 @@ fun DialogoAjustes(estado: EstadoApp, acoes: AcoesCanvas, aoFechar: () -> Unit) 
                         SecaoAparencia(estado = estado, tokens = tokens)
                         SecaoPosicaoBarra(estado = estado, tokens = tokens)
                         SecaoCaneta(estado = estado, tokens = tokens)
+                        val sinc = estado.sinc
+                        val acoesSinc = estado.acoesSinc
+                        if (sinc != null && acoesSinc != null) SecaoCopiaPc(sinc, acoesSinc, tokens)
                         SecaoDiagnostico(estado = estado, acoes = acoes, tokens = tokens, aoFechar = aoFechar)
                     }
                 }
