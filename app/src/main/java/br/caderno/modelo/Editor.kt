@@ -54,6 +54,14 @@ class Editor(
         registrar(passos)
     }
 
+    /** Apaga todos os traços visíveis num só passo de desfazer. Devolve quantos apagou. */
+    fun limparTudo(): Int {
+        val ids = cena.todos.filter { it.visivel }.map { it.id }
+        if (ids.isEmpty()) return 0
+        apagar(ids)
+        return ids.size
+    }
+
     /**
      * Borracha parcial num ponto do mundo: os traços tocados viram pedaços.
      * Devolve quantos traços mudaram.

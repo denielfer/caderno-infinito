@@ -10,6 +10,21 @@ import kotlin.math.max
  * coordenadas locais (o raio é dividido pela escala do traço).
  */
 object Borracha {
+    /** Com o tamanho pela pressão: de leve a borracha fica com esta fração do tamanho escolhido. */
+    const val FRACAO_MINIMA = 0.25f
+
+    /** Pressão a partir da qual a borracha chega ao tamanho escolhido. */
+    const val PRESSAO_CHEIA = 0.6f
+
+    /**
+     * Diâmetro da borracha para a [pressao] (0..1) quando o tamanho segue a pressão: o tamanho
+     * escolhido é o máximo, alcançado em [PRESSAO_CHEIA]; encostando de leve fica em [FRACAO_MINIMA].
+     */
+    fun diametroPelaPressao(escolhido: Float, pressao: Float): Float {
+        val p = if (pressao.isNaN()) 1f else (pressao / PRESSAO_CHEIA).coerceIn(0f, 1f)
+        return escolhido * (FRACAO_MINIMA + (1f - FRACAO_MINIMA) * p)
+    }
+
     /** Traços visíveis que o círculo toca (borracha de traço inteiro). */
     fun atingidos(cena: Cena, x: Float, y: Float, raio: Float): List<IdElemento> =
         cena.indice.consultar(Retangulo.centrado(x, y, raio)).filter { id ->

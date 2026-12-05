@@ -28,6 +28,23 @@ class EditorTest {
     }
 
     @Test
+    fun limparTudoEhUmPassoSoDeDesfazer() {
+        val ed = Aux.editor()
+        ed.adicionar(Aux.CANETA, Aux.linha(0f, 10f))
+        val apagado = ed.adicionar(Aux.CANETA, Aux.linha(0f, 20f))
+        ed.adicionar(Aux.MARCADOR, Aux.linha(0f, 30f))
+        ed.apagar(listOf(apagado))
+        assertEquals(2, ed.limparTudo())
+        assertEquals(0, ed.cena.quantidadeVisivel)
+        assertEquals(0, ed.limparTudo()) // vazio: não empilha nada
+        ed.desfazer()
+        assertEquals(2, ed.cena.quantidadeVisivel)
+        assertTrue(ed.cena.traco(apagado)!!.props.apagado) // o que já estava apagado continua
+        ed.refazer()
+        assertEquals(0, ed.cena.quantidadeVisivel)
+    }
+
+    @Test
     fun novaAcaoLimpaORefazer() {
         val ed = Aux.editor()
         ed.adicionar(Aux.CANETA, Aux.linha(0f, 10f))

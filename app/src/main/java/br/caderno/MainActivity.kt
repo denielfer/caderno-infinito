@@ -6,12 +6,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.ComposeView
@@ -20,25 +22,35 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import android.provider.Settings
 import br.caderno.dados.ModoJogo
+import br.caderno.dados.SessaoArvore
 import br.caderno.dados.SessaoCaderno
+import br.caderno.modelo.EdicaoArvore
+import br.caderno.modelo.TipoNo
+import br.caderno.tela.CacheTinta
 import br.caderno.tela.CanvasCaderno
+import br.caderno.ui.AcoesArvore
 import br.caderno.ui.AcoesCanvas
 import br.caderno.ui.AnelDeCoresView
 import br.caderno.ui.BarraFerramentas
+import br.caderno.ui.Datas
 import br.caderno.ui.EstadoApp
+import br.caderno.ui.EstadoGaveta
 import br.caderno.ui.Ferramenta
 import br.caderno.ui.Fundo
+import br.caderno.ui.GavetaArvore
 import br.caderno.ui.LayoutBarra
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.random.Random
 
 /**
- * Fase 1: um caderno só (a árvore de arquivos vem na fase 2).
  * O canvas é uma View comum direto na janela (sem passar pelo Compose) para os eventos da
  * caneta chegarem sem cópia nem atraso; a barra é Compose, em uma de 3 posições (ajustes).
+ * A gaveta da árvore (Compose) fica por cima, escondida (GONE) enquanto fechada.
  */
 class MainActivity : ComponentActivity() {
     private lateinit var estado: EstadoApp
@@ -46,8 +58,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var barra: ComposeView
     private lateinit var anel: AnelDeCoresView
     private lateinit var conteudo: FrameLayout
+    private lateinit var gaveta: ComposeView
+    private val estadoGaveta = EstadoGaveta()
     private var sessao: SessaoCaderno? = null
+    private var sessaoArvore: SessaoArvore? = null
     private var idCaderno = ""
+    private var disp = 0L
+    private val principal by lazy { Handler(Looper.getMainLooper()) }
+    private val fundo = Executors.newSingleThreadExecutor { r -> Thread(r, "arquivos-arvore") }
+    private val pastaCadernos get() = File(filesDir, "cadernos")
     private var anelParaSelecao = false
     private var layoutAplicado: LayoutBarra? = null
 
@@ -70,10 +89,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private val acoes = object : AcoesCanvas {
+        override fun abrirArvore() = abrirGaveta()
         override fun desfazer() = canvas.desfazer()
         override fun refazer() = canvas.refazer()
         override fun centralizar() = canvas.centralizar()
         override fun definirFundo(fundo: Fundo) = canvas.definirFundo(fundo)
+        override fun quantidadeTracos() = canvas.quantidadeTracos
+        override fun limparCaderno() = canvas.limparTudo()
         override fun abrirAnelDeCores(x: Float, y: Float) = abrirAnel(x, y, 0, paraSelecao = false, pelaCaneta = false)
         override fun gerarTracosDeTeste(quantidade: Int) = canvas.gerarTracosDeTeste(quantidade)
     }
@@ -117,10 +139,20 @@ class MainActivity : ComponentActivity() {
             aoFechar = { anelParaSelecao = false }
         }
 
+        gaveta = ComposeView(this).apply {
+            visibility = View.GONE
+            setContent {
+                MaterialTheme {
+                    GavetaArvore(estadoGaveta, acoesArvore, aoSumir = { if (!estadoGaveta.aberta) visibility = View.GONE })
+                }
+            }
+        }
+
         conteudo = FrameLayout(this)
-        val raiz = FrameLayout(this).apply {
+        val raiz = Raiz().apply {
             setBackgroundColor(Color.WHITE)
             addView(conteudo, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(gaveta, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(anel, FrameLayout.LayoutParams(MATCH, MATCH))
         }
         ViewCompat.setOnApplyWindowInsetsListener(raiz) { v, insets ->
@@ -141,36 +173,244 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        abrirCaderno(prefs)
-    }
+        onBackPressedDispatcher.addCallback(this, voltarFechaGaveta)
 
-    private fun abrirCaderno(prefs: android.content.SharedPreferences) {
-        var disp = prefs.getLong("disp", 0L)
+        disp = prefs.getLong("disp", 0L)
         if (disp == 0L) {
             disp = Random.nextLong().let { if (it == 0L) 1L else it }
             prefs.edit().putLong("disp", disp).apply()
         }
-        idCaderno = prefs.getString("caderno_atual", null) ?: UUID.randomUUID().toString().also {
-            prefs.edit().putString("caderno_atual", it).apply()
+        estadoGaveta.pastasAbertas = prefs.getStringSet("pastas_abertas", emptySet())!!.toSet()
+        val atual = prefs.getString("caderno_atual", null) ?: UUID.randomUUID().toString()
+        abrirCaderno(atual)
+        carregarArvore()
+    }
+
+    private fun prefs() = getSharedPreferences("caderno", Context.MODE_PRIVATE)
+
+    // ------------------------------------------------------------------ cadernos
+
+    /** Fecha o caderno aberto (esperando as gravações) e abre [id], criando a pasta se for novo. */
+    private fun abrirCaderno(id: String) {
+        sessao?.let { antigo ->
+            salvarViewport()
+            canvas.desconectar()
+            antigo.fechar()
         }
-        val pasta = File(File(filesDir, "cadernos"), idCaderno)
-        val principal = Handler(Looper.getMainLooper())
-        val s = SessaoCaderno(pasta, idCaderno, disp) { principal.post(it) }
+        idCaderno = id
+        estadoGaveta.cadernoAtual = id
+        prefs().edit().putString("caderno_atual", id).apply()
+        val tinta = CacheTinta()
+        val s = SessaoCaderno(File(pastaCadernos, id), id, disp) { principal.post(it) }
         sessao = s
         s.abrir(
             aoMudar = { canvas.aoMudarCena(it) },
-            preparar = { canvas.camada.tinta.preparar(it) },
+            preparar = { tinta.preparar(it) },
             pronto = { sess, erro ->
+                if (sess !== sessao) return@abrir // trocou de caderno no meio do carregamento
                 if (erro != null) {
                     Toast.makeText(this, "Não consegui abrir o caderno: ${erro.message}", Toast.LENGTH_LONG).show()
                     return@abrir
                 }
-                canvas.conectar(sess)
-                prefs.getString("vp_$idCaderno", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.let {
-                    canvas.restaurarViewport(it.toFloatArray())
-                }
+                canvas.conectar(sess, tinta)
+                val vp = prefs().getString("vp_$id", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
+                if (vp != null) canvas.restaurarViewport(vp.toFloatArray()) else canvas.centralizar()
             },
         )
+    }
+
+    private fun salvarViewport() {
+        if (idCaderno.isEmpty()) return
+        prefs().edit().putString("vp_$idCaderno", canvas.estadoViewport().joinToString(",")).apply()
+    }
+
+    // ------------------------------------------------------------------ árvore
+
+    private fun carregarArvore() {
+        val s = SessaoArvore(File(filesDir, "arvore"), disp) { principal.post(it) }
+        sessaoArvore = s
+        s.aoMudar = { estadoGaveta.arvore = it }
+        s.abrir { erro ->
+            if (erro != null) {
+                Toast.makeText(this, "Não consegui abrir a lista de cadernos: ${erro.message}", Toast.LENGTH_LONG).show()
+                return@abrir
+            }
+            // Cadernos sem lugar na árvore (o da fase 1, ou o recém-criado) entram na raiz.
+            val noDisco = pastaCadernos.listFiles { f -> f.isDirectory }?.map { it.name }.orEmpty() + idCaderno
+            s.aplicar(EdicaoArvore.adotar(s.arvore, noDisco.distinct()) { id ->
+                if (id == idCaderno) "Primeiro caderno" else Datas.nomeNovoCaderno(File(pastaCadernos, id).lastModified())
+            })
+            estadoGaveta.arvore = s.arvore
+            estadoGaveta.carregada = true
+            if (!s.arvore.ativo(idCaderno)) abrirOutroCaderno()
+        }
+    }
+
+    /** O caderno aberto saiu da árvore (Lixeira): abre o editado por último, ou um novo. */
+    private fun abrirOutroCaderno() {
+        val a = sessaoArvore?.arvore ?: return
+        val editados = estadoGaveta.editadoEm
+        val proximo = a.maisRecente({ editados[it] ?: ultimaEdicao(it) }, exceto = idCaderno)
+        if (proximo != null) abrirCaderno(proximo.id) else acoesArvore.novoCaderno(null)
+    }
+
+    /** Quando o caderno foi editado por último: o arquivo de log mais novo dele. */
+    private fun ultimaEdicao(id: String): Long {
+        val pasta = File(pastaCadernos, id)
+        val logs = File(pasta, "registros").listFiles()
+        return logs?.maxOfOrNull { it.lastModified() } ?: pasta.lastModified()
+    }
+
+    private fun abrirGaveta() {
+        val a = sessaoArvore?.arvore
+        if (a != null) {
+            // Mostra o caderno aberto: abre as pastas acima dele.
+            val acima = a.caminho(idCaderno).map { it.id }
+            if (!estadoGaveta.pastasAbertas.containsAll(acima)) {
+                estadoGaveta.pastasAbertas = estadoGaveta.pastasAbertas + acima
+                salvarPastasAbertas()
+            }
+            val ids = a.cadernosAtivos().map { it.id }
+            fundo.execute {
+                val datas = ids.associateWith { ultimaEdicao(it) }
+                principal.post { estadoGaveta.editadoEm = datas }
+            }
+        }
+        estadoGaveta.vendoLixeira = false
+        gaveta.visibility = View.VISIBLE
+        estadoGaveta.aberta = true
+        voltarFechaGaveta.isEnabled = true
+    }
+
+    private fun fecharGaveta() {
+        estadoGaveta.aberta = false
+        voltarFechaGaveta.isEnabled = false
+    }
+
+    private fun salvarPastasAbertas() {
+        prefs().edit().putStringSet("pastas_abertas", estadoGaveta.pastasAbertas).apply()
+    }
+
+    private val voltarFechaGaveta = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (estadoGaveta.vendoLixeira) estadoGaveta.vendoLixeira = false else fecharGaveta()
+        }
+    }
+
+    private val acoesArvore = object : AcoesArvore {
+        private fun aplicar(v: List<Pair<String, String>>) = sessaoArvore?.aplicar(v)
+        private val arvore get() = sessaoArvore?.arvore
+
+        override fun abrirCaderno(id: String) {
+            fecharGaveta()
+            if (id != idCaderno) this@MainActivity.abrirCaderno(id)
+        }
+
+        override fun novoCaderno(mae: String?) {
+            val id = UUID.randomUUID().toString()
+            aplicar(EdicaoArvore.criar(id, TipoNo.CADERNO, Datas.nomeNovoCaderno(System.currentTimeMillis()), mae))
+            if (mae != null) abrirPasta(mae)
+            abrirCaderno(id)
+        }
+
+        override fun novaPasta(mae: String?, nome: String) {
+            aplicar(EdicaoArvore.criar(UUID.randomUUID().toString(), TipoNo.PASTA, nome, mae))
+            if (mae != null) abrirPasta(mae)
+        }
+
+        override fun renomear(id: String, nome: String) = aplicar(EdicaoArvore.renomear(id, nome)).let {}
+
+        override fun mover(id: String, destino: String?) {
+            val a = arvore ?: return
+            aplicar(EdicaoArvore.mover(a, id, destino))
+            if (destino != null) abrirPasta(destino)
+        }
+
+        override fun paraLixeira(id: String) {
+            aplicar(EdicaoArvore.paraLixeira(id, System.currentTimeMillis()))
+            if (arvore?.ativo(idCaderno) == false) abrirOutroCaderno()
+        }
+
+        override fun restaurar(id: String) {
+            val a = arvore ?: return
+            aplicar(EdicaoArvore.restaurar(a, id))
+        }
+
+        override fun apagarDeVez(id: String) {
+            val a = arvore ?: return
+            apagar(EdicaoArvore.apagarDeVez(a, listOf(id)))
+        }
+
+        override fun esvaziarLixeira() {
+            val a = arvore ?: return
+            apagar(EdicaoArvore.esvaziarLixeira(a))
+        }
+
+        private fun apagar(r: Pair<List<Pair<String, String>>, List<String>>) {
+            aplicar(r.first)
+            val cadernos = r.second.filter { it != idCaderno }
+            val editor = prefs().edit()
+            for (c in cadernos) editor.remove("vp_$c")
+            editor.apply()
+            fundo.execute { for (c in cadernos) File(pastaCadernos, c).deleteRecursively() }
+        }
+
+        override fun alternarPasta(id: String) {
+            val abertas = estadoGaveta.pastasAbertas
+            estadoGaveta.pastasAbertas = if (id in abertas) abertas - id else abertas + id
+            salvarPastasAbertas()
+        }
+
+        private fun abrirPasta(id: String) {
+            val a = arvore ?: return
+            val ids = a.caminho(id).map { it.id } + id
+            estadoGaveta.pastasAbertas = estadoGaveta.pastasAbertas + ids
+            salvarPastasAbertas()
+        }
+
+        override fun fechar() = fecharGaveta()
+    }
+
+    /**
+     * Raiz da janela: além de conter tudo, abre a gaveta quando um dedo desliza para a direita
+     * a partir da borda esquerda (e não é palma, com a caneta por perto).
+     */
+    private inner class Raiz : FrameLayout(this@MainActivity) {
+        private val dens = resources.displayMetrics.density
+        private var naBorda = false
+        private var tomou = false
+        private var x0 = 0f
+        private var y0 = 0f
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            if (gaveta.visibility == View.VISIBLE || anel.aberto) return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    tomou = false
+                    x0 = e.x
+                    y0 = e.y
+                    naBorda = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+                        e.x - paddingLeft <= BORDA_DP * dens && canvas.dedoNavegaria(e.eventTime)
+                }
+                MotionEvent.ACTION_MOVE -> if (naBorda) {
+                    val dx = e.x - x0
+                    val dy = abs(e.y - y0)
+                    if (dx > PUXAO_DP * dens && dx > 2 * dy) {
+                        naBorda = false
+                        tomou = true
+                        abrirGaveta()
+                        return true
+                    }
+                    if (dy > PUXAO_DP * dens || dx < -PUXAO_DP * dens) naBorda = false
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> naBorda = false
+            }
+            return false
+        }
+
+        /** Depois de tomar o gesto, engole o resto dele. */
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean = tomou
     }
 
     private fun aplicarCor(cor: Int) {
@@ -195,7 +435,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (::canvas.isInitialized && canvas.teclaCaneta(event)) return true
+        val gavetaFechada = !::gaveta.isInitialized || gaveta.visibility != View.VISIBLE
+        if (gavetaFechada && ::canvas.isInitialized && canvas.teclaCaneta(event)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -256,18 +497,22 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         modoJogo.restaurar()
-        val v = canvas.estadoViewport()
-        getSharedPreferences("caderno", Context.MODE_PRIVATE).edit()
-            .putString("vp_$idCaderno", v.joinToString(",")).apply()
+        salvarViewport()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         sessao?.fechar()
+        sessaoArvore?.fechar()
+        fundo.shutdown()
     }
 
     private companion object {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+        /** Largura da borda esquerda de onde o dedo puxa a gaveta, e quanto precisa andar. */
+        const val BORDA_DP = 24f
+        const val PUXAO_DP = 32f
     }
 }
