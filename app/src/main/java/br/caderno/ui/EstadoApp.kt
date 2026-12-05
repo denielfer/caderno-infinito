@@ -156,6 +156,10 @@ class EstadoApp(private val prefs: SharedPreferences) {
     var diagnostico by mutableStateOf(prefs.getBoolean("diagnostico", false))
         private set
 
+    /** Cópia no PC (fase 5), preenchidos pela tela ao abrir; null = a seção não aparece. */
+    var sinc: br.caderno.sinc.EstadoSinc? = null
+    var acoesSinc: br.caderno.sinc.AcoesSinc? = null
+
     var estiloVisual by mutableStateOf(
         EstiloVisual.entries.firstOrNull { it.name == prefs.getString("estilo_visual", null) } ?: EstiloVisual.ESTUDIO,
     )

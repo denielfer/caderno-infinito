@@ -8,8 +8,12 @@
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Cópia no PC: fala com o Hub pela rede de casa (HTTP na porta 8766, ver sinc/). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/rede"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
@@ -50,5 +54,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/caminhos_arquivos" />
         </provider>
+
+        <!-- Tenta a cópia de novo quando o PC não respondeu (ver sinc/TarefaSinc). -->
+        <service
+            android:name=".sinc.TarefaSinc"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>
