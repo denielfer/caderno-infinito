@@ -38,7 +38,7 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 | Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. **Sub-cores:** parar 0,5 s numa cor do anel (com a ponta pairando ou o dedo encostado) escurece o resto e mostra 7 tons dela num arco, do mais claro ao mais escuro, com um ✕ embaixo. O tom escolhido substitui aquela cor no anel. Pelo toque: toque no tom, ou arraste o dedo até ele e solte; o ✕ (ou tocar fora) volta ao anel. |
 | Borracha | Tocar de novo abre a escolha entre **parcial** (o padrão) e **traço inteiro**, e o tamanho. O tamanho é na tela, então não muda com o zoom. Com **Tamanho pela pressão** ligado, o tamanho escolhido é o máximo, alcançado com a mesma pressão que dá a espessura máxima da caneta (Sensível/Normal/Firme); encostando de leve, a borracha fica com 1/4 dele. Pairando, o círculo mostra o tamanho máximo. |
 | Selecionar | Circule com a caneta: entra o traço, a imagem ou o link que tiver pelo menos metade dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor** (a cor só muda os traços). Com a seleção aberta, o dedo também arrasta a caixa e as alças e toca no menu. Tocar fora encerra e volta para a caneta. |
-| Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app), e **Link…** (veja Links, abaixo). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto) ou se entra **aqui**, no caderno aberto. As páginas ficam uma embaixo da outra e dá para escrever por cima delas. |
+| Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app), e **Link…** (veja Links, abaixo). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto), se entra **aqui**, no caderno aberto, com as páginas uma embaixo da outra, ou se entra **como visualizador** (veja abaixo). |
 | Desfazer / Refazer | Botões na barra. O histórico vale enquanto o app está aberto. |
 | ⋮ | Fundo do caderno (liso, o padrão; pontos, linhas ou quadriculado), Centralizar, **Limpar caderno…** (apaga todos os traços e imagens depois de confirmar; o Desfazer traz de volta), Ajustes. |
 
@@ -47,6 +47,15 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 - Tudo é desenhado na ordem em que entrou: **o que vem depois fica por cima**, seja traço, marca-texto, imagem ou PDF. Para escrever sobre uma imagem, basta escrever depois de inseri-la.
 - A borracha não apaga imagens. Para tirar uma, selecione e use **Apagar**.
 - Fotos grandes e PDFs carregam em dois níveis: uma versão leve da imagem inteira e, ao parar o zoom, só a parte visível na resolução da tela. Por isso o PDF fica nítido em qualquer zoom.
+
+**Visualizador de PDF:**
+- Mostra **uma página por vez**, com a faixa **‹ n / N ›** embaixo dela. Os botões da faixa funcionam com a caneta ou o dedo. **Tocar no número** abre "Ir para a página" (digitar ou deslizar).
+- **Tocar com o dedo** perto da borda esquerda ou direita da página (15% de cada lado) também vira a página.
+- **Cada página guarda o que é dela:** o traço que começa na página, e a imagem ou o link cujo centro cai nela, pertencem à página aberta. Ao trocar de página, eles somem e aparecem os da outra. O que começa fora da página é do caderno e fica sempre à vista.
+- O que é da página fica **cortado na borda dela**, como em papel. A borracha também só apaga a parte que aparece.
+- Mover algo para fora da página o solta no caderno. Mover algo solto para dentro da página o prende à página aberta. O Desfazer desfaz as duas coisas.
+- Segurar o dedo 0,5 s no visualizador o seleciona com o que está na página aberta. **Mover, redimensionar e girar levam junto o que é de todas as páginas.** **Duplicar** copia o visualizador com o que está em todas as páginas. **Apagar** esconde tudo o que é das páginas, e o Desfazer traz de volta.
+- O caderno lembra a página aberta de cada visualizador. Trocar de página não entra no Desfazer.
 
 **Links:**
 - **Inserir → Link…** mostra a árvore de pastas e cadernos e, no topo, **Endereço da web…**. O cartão entra no meio da tela, já selecionado.
@@ -116,14 +125,14 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
   - `CamadaTracos`: desenho por blocos com `RenderNode` e culling.
   - `Tinta`: conversão para o Jetpack Ink.
-  - `DesenhoLink`: o cartão de um link.
+  - `DesenhoLink`: o cartão de um link. `DesenhoVisor`: a faixa ‹ n / N › do visualizador de PDF.
   - `NivelImagem` (testado na JVM): que resolução carregar de cada imagem. `CacheImagens`: carrega em segundo plano (`BitmapRegionDecoder` e `PdfRenderer`) e descarta o que está longe.
 - `ui/`:
   - Barra em Compose, nas 3 posições (`BarraFerramentas`), e diálogo de ajustes.
   - Anel e roda de cores (`AnelDeCoresView`, com a geometria em `GeometriaAnel`).
   - `EstadoApp`: ferramentas e preferências. `SecaoCopiaPc`: a seção Cópia no PC dos ajustes.
   - Gaveta da árvore em Compose (`GavetaArvore`) e datas (`Datas`).
-  - `HistoricoVisitas` (testado na JVM): para onde o Voltar leva depois de seguir links. `FaixaEscolherLugar`: a faixa do Ligar aqui. `DialogosLink`: os diálogos do Inserir → Link….
+  - `HistoricoVisitas` (testado na JVM): para onde o Voltar leva depois de seguir links. `FaixaEscolherLugar`: a faixa do Ligar aqui. `DialogosLink`: os diálogos do Inserir → Link…. `DialogoPagina`: o "Ir para a página" do visualizador.
 - O canvas é uma View comum direto na janela, sem `AndroidView` do Compose, para a caneta chegar sem atraso. O traço em andamento é desenhado em front-buffer pelo `InProgressStrokesView`.
 
 ## Compilar e testar

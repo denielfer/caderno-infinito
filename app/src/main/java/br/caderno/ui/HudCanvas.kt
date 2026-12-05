@@ -309,6 +309,7 @@ fun DialogoImportarPdf(
     titulo: String?,
     aoCadernoNovo: () -> Unit,
     aoInserirAqui: () -> Unit,
+    aoVisualizador: () -> Unit,
     aoCancelar: () -> Unit,
 ) {
     val tokens = LocalTokensVisual.current
@@ -372,6 +373,12 @@ fun DialogoImportarPdf(
                             titulo = "Inserir no caderno aberto",
                             descricao = "Adiciona as páginas na área atual",
                             onClick = aoInserirAqui,
+                        )
+                        CartaoOpcaoPdf(
+                            icone = { IconePdf(Modifier.size(20.dp)) },
+                            titulo = "Inserir como visualizador",
+                            descricao = "Uma página por vez, com ‹ › para trocar; o que você escreve fica em cada página",
+                            onClick = aoVisualizador,
                         )
                     }
 

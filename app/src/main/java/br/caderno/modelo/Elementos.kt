@@ -169,7 +169,28 @@ class Entradas(
 data class IdElemento(val disp: Long, val n: Long) : Comparable<IdElemento> {
     override fun compareTo(other: IdElemento) = compareValuesBy(this, other, { it.disp }, { it.n })
     override fun toString() = "${java.lang.Long.toHexString(disp)}:$n"
+
+    companion object {
+        /** Lê o texto de [toString]; null se não for um id. */
+        fun ler(s: String): IdElemento? {
+            val i = s.indexOf(':')
+            if (i !in 1..16) return null
+            val disp = try {
+                java.lang.Long.parseUnsignedLong(s.substring(0, i), 16)
+            } catch (_: NumberFormatException) {
+                return null
+            }
+            val n = s.substring(i + 1).toLongOrNull()?.takeIf { it >= 0 } ?: return null
+            return IdElemento(disp, n)
+        }
+    }
 }
+
+/**
+ * A página de um visualizador de PDF ([Visor]) a que um elemento pertence: ele só aparece
+ * enquanto essa página está aberta, cortado na borda dela, e anda junto com o visualizador.
+ */
+data class Dono(val visor: IdElemento, val pagina: Int)
 
 /** Versão de uma escrita: relógio de Lamport, desempatado pelo aparelho. A maior vence. */
 data class Versao(val lamport: Long, val disp: Long) : Comparable<Versao> {
@@ -232,6 +253,26 @@ sealed class Registro {
         val altura: Float,
         val props: Props,
     ) : Registro()
+
+    /**
+     * Cria um visualizador de PDF: mostra uma página do anexo [anexo] por vez, no quadro
+     * (0, 0)–([largura], [altura]) das coordenadas locais, com a faixa de navegação embaixo.
+     * [paginasPt] é o tamanho de cada página em pontos (largura, altura); a página aberta é o
+     * Meta [Visor.chavePagina].
+     */
+    data class CriaVisor(
+        val id: IdElemento,
+        override val versao: Versao,
+        val z: Long,
+        val anexo: String,
+        val paginasPt: List<Pair<Float, Float>>,
+        val largura: Float,
+        val altura: Float,
+        val props: Props,
+    ) : Registro()
+
+    /** Põe o elemento [id] numa página de visualizador ([dono]), ou o tira de lá (null). */
+    data class NaPagina(val id: IdElemento, override val versao: Versao, val dono: Dono?) : Registro()
 
     /** Novas propriedades de um elemento (mover, recolorir, apagar, restaurar). */
     data class Altera(val id: IdElemento, override val versao: Versao, val props: Props) : Registro()
@@ -319,6 +360,105 @@ class Link(
     versaoProps: Versao,
     versaoCria: Versao,
 ) : Retangular(id, z, largura, altura, props, versaoProps, versaoCria)
+
+/** Onde um toque cai num [Visor]. */
+enum class ZonaVisor { FAIXA_ANTERIOR, FAIXA_NUMERO, FAIXA_PROXIMA, BORDA_ANTERIOR, BORDA_PROXIMA, PAGINA }
+
+/**
+ * Visualizador de PDF: uma página por vez no quadro (0, 0)–([largura], [alturaQuadro]) e, logo
+ * abaixo, a faixa de navegação (‹ n / N ›). Cada página é encaixada no quadro (sem distorcer),
+ * centrada. O retângulo do elemento inclui a faixa, então selecionar e mover leva os dois.
+ */
+class Visor(
+    id: IdElemento,
+    z: Long,
+    val anexo: String,
+    /** Tamanho de cada página em pontos (largura, altura). */
+    val paginasPt: List<Pair<Float, Float>>,
+    largura: Float,
+    val alturaQuadro: Float,
+    props: Props,
+    versaoProps: Versao,
+    versaoCria: Versao,
+) : Retangular(id, z, largura, alturaQuadro + FOLGA_FAIXA + ALTURA_FAIXA, props, versaoProps, versaoCria) {
+    val numPaginas get() = paginasPt.size
+
+    /** A página [p] dentro do quadro, nas coordenadas locais. */
+    fun pagina(p: Int): Retangulo {
+        val (lp, ap) = paginasPt.getOrNull(p) ?: return Retangulo(0f, 0f, largura, alturaQuadro)
+        if (!(lp > 0f) || !(ap > 0f)) return Retangulo(0f, 0f, largura, alturaQuadro)
+        val s = minOf(largura / lp, alturaQuadro / ap)
+        val l = lp * s
+        val a = ap * s
+        val x = (largura - l) / 2f
+        val y = (alturaQuadro - a) / 2f
+        return Retangulo(x, y, x + l, y + a)
+    }
+
+    /** A faixa de navegação, nas coordenadas locais. */
+    val faixa get() = Retangulo(0f, alturaQuadro + FOLGA_FAIXA, largura, altura)
+
+    /** Largura de cada botão ‹ › da faixa. */
+    val larguraBotaoFaixa get() = minOf(largura / 3f, ALTURA_FAIXA * 1.6f)
+
+    /**
+     * O que há no ponto (lx, ly) das coordenadas locais com a página [p] aberta: um botão da
+     * faixa, a borda esquerda/direita da página (toque de dedo vira a página), o resto da
+     * página, ou null (fora da página e da faixa).
+     */
+    fun zonaEm(lx: Float, ly: Float, p: Int): ZonaVisor? {
+        val f = faixa
+        if (f.contem(lx, ly)) {
+            val b = larguraBotaoFaixa
+            return when {
+                lx <= b -> ZonaVisor.FAIXA_ANTERIOR
+                lx >= largura - b -> ZonaVisor.FAIXA_PROXIMA
+                else -> ZonaVisor.FAIXA_NUMERO
+            }
+        }
+        val pg = pagina(p)
+        if (!pg.contem(lx, ly)) return null
+        val borda = pg.largura * FRACAO_BORDA
+        return when {
+            lx <= pg.esq + borda -> ZonaVisor.BORDA_ANTERIOR
+            lx >= pg.dir - borda -> ZonaVisor.BORDA_PROXIMA
+            else -> ZonaVisor.PAGINA
+        }
+    }
+
+    /** A página [p] no mundo: os 4 cantos (x, y alternados), para cortar o que é dela. */
+    fun cantosPagina(p: Int): FloatArray {
+        val r = pagina(p)
+        val tr = props.transformacao
+        val px = floatArrayOf(r.esq, r.dir, r.dir, r.esq)
+        val py = floatArrayOf(r.topo, r.topo, r.base, r.base)
+        return FloatArray(8) { i -> if (i % 2 == 0) tr.x(px[i / 2], py[i / 2]) else tr.y(px[i / 2], py[i / 2]) }
+    }
+
+    /** O ponto (x, y) do mundo cai na página [p]? */
+    fun naPagina(x: Float, y: Float, p: Int): Boolean {
+        val inv = props.transformacao.inversa() ?: return false
+        return pagina(p).contem(inv.x(x, y), inv.y(x, y))
+    }
+
+    companion object {
+        /** Altura da faixa de navegação e o espaço entre ela e o quadro, em unidades locais. */
+        const val ALTURA_FAIXA = 56f
+        const val FOLGA_FAIXA = 10f
+
+        /** Fração da largura da página, de cada lado, em que um toque de dedo vira a página. */
+        const val FRACAO_BORDA = 0.15f
+
+        /** Chave do Meta com a página aberta (a partir de 0) do visualizador [id]. */
+        fun chavePagina(id: IdElemento) = "visor.$id.pagina"
+
+        /** O id do visualizador numa [chavePagina], ou null se a chave for de outra coisa. */
+        fun idDaChave(chave: String): IdElemento? {
+            if (!chave.startsWith("visor.") || !chave.endsWith(".pagina")) return null
+            return IdElemento.ler(chave.substring(6, chave.length - 7))
+        }
+    }
+}
 
 data class OrdemDesenho(val z: Long, val id: IdElemento) : Comparable<OrdemDesenho> {
     override fun compareTo(other: OrdemDesenho) = compareValuesBy(this, other, { it.z }, { it.id })

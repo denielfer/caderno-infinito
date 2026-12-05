@@ -48,6 +48,19 @@ object Posicionamento {
     }
 
     /**
+     * Visualizador de PDF centrado em ([cx], [cy]): o quadro tem o tamanho natural da primeira
+     * página ([tamanhosPt] em pontos), e a faixa de navegação fica embaixo dele. [Lugar.altura]
+     * é a do quadro (sem a faixa).
+     */
+    fun visor(tamanhosPt: List<Pair<Float, Float>>, cx: Float, cy: Float): Lugar {
+        val (lp, ap) = tamanhosPt.first()
+        val l = lp * UNIDADES_POR_PONTO
+        val a = ap * UNIDADES_POR_PONTO
+        val total = a + Visor.FOLGA_FAIXA + Visor.ALTURA_FAIXA
+        return Lugar(l, a, Afim.translacao(cx - l / 2f, cy - total / 2f))
+    }
+
+    /**
      * Páginas de PDF ([tamanhosPt] em pontos: largura, altura), uma embaixo da outra, cada uma
      * centrada em [centroX], a primeira começando em [topo].
      */

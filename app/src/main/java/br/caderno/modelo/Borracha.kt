@@ -28,7 +28,8 @@ object Borracha {
     fun atingidos(cena: Cena, x: Float, y: Float, raio: Float): List<IdElemento> =
         cena.indice.consultar(Retangulo.centrado(x, y, raio)).filter { id ->
             val t = cena.traco(id) ?: return@filter false
-            toca(t, x, y, raio)
+            // O que é de uma página só se apaga onde se vê (dentro dela).
+            cena.cortePermite(t, x, y) && toca(t, x, y, raio)
         }
 
     fun toca(t: Traco, x: Float, y: Float, raio: Float): Boolean {

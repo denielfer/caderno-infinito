@@ -1,6 +1,7 @@
 package br.caderno.dados
 
 import br.caderno.modelo.Afim
+import br.caderno.modelo.Dono
 import br.caderno.modelo.Entradas
 import br.caderno.modelo.Estilo
 import br.caderno.modelo.FonteImagem
@@ -28,6 +29,11 @@ object Codec {
     const val TIPO_META = 3
     const val TIPO_IMAGEM = 4
     const val TIPO_LINK = 5
+    const val TIPO_VISOR = 6
+    const val TIPO_NA_PAGINA = 7
+
+    /** Mais páginas que isso num visualizador é arquivo estragado. */
+    const val MAX_PAGINAS = 100_000
 
     const val QUANT_XY = 64f
     private const val QUANT_U16 = 65535f
@@ -56,6 +62,20 @@ object Codec {
                 s.texto(r.destino)
                 s.f32(r.largura); s.f32(r.altura)
                 props(s, r.props)
+            }
+            is Registro.CriaVisor -> {
+                s.u8(TIPO_VISOR); versao(s, r.versao); id(s, r.id)
+                s.zz(r.z)
+                s.texto(r.anexo)
+                s.var64(r.paginasPt.size.toLong())
+                for ((l, a) in r.paginasPt) { s.f32(l); s.f32(a) }
+                s.f32(r.largura); s.f32(r.altura)
+                props(s, r.props)
+            }
+            is Registro.NaPagina -> {
+                s.u8(TIPO_NA_PAGINA); versao(s, r.versao); id(s, r.id)
+                val d = r.dono
+                if (d == null) s.u8(0) else { s.u8(1); id(s, d.visor); s.var64(d.pagina.toLong()) }
             }
             is Registro.Altera -> {
                 s.u8(TIPO_ALTERA); versao(s, r.versao); id(s, r.id)
@@ -98,6 +118,31 @@ object Codec {
                 val l = e.f32(); val a = e.f32()
                 if (!(l > 0f) || !(a > 0f) || l.isInfinite() || a.isInfinite()) throw FormatoInvalido("link ${l}x$a")
                 Registro.CriaLink(id, v, z, destino, l, a, props(e))
+            }
+            TIPO_VISOR -> {
+                val v = versao(e); val id = id(e)
+                val z = e.zz()
+                val anexo = e.texto()
+                val n = e.var64()
+                if (n < 1 || n > MAX_PAGINAS) throw FormatoInvalido("visualizador com $n páginas")
+                val paginas = List(n.toInt()) { e.f32() to e.f32() }
+                val l = e.f32(); val a = e.f32()
+                if (!(l > 0f) || !(a > 0f) || l.isInfinite() || a.isInfinite()) throw FormatoInvalido("visualizador ${l}x$a")
+                Registro.CriaVisor(id, v, z, anexo, paginas, l, a, props(e))
+            }
+            TIPO_NA_PAGINA -> {
+                val v = versao(e); val id = id(e)
+                val dono = when (val tem = e.u8()) {
+                    0 -> null
+                    1 -> {
+                        val visor = id(e)
+                        val p = e.var64()
+                        if (p < 0 || p >= MAX_PAGINAS) throw FormatoInvalido("página $p")
+                        Dono(visor, p.toInt())
+                    }
+                    else -> throw FormatoInvalido("dono $tem")
+                }
+                Registro.NaPagina(id, v, dono)
             }
             TIPO_ALTERA -> {
                 val v = versao(e); val id = id(e)
