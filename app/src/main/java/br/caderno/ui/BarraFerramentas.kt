@@ -1,6 +1,20 @@
 package br.caderno.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,12 +69,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -195,7 +213,10 @@ private fun Itens(
     flutuante: Boolean,
     abrirAjustes: () -> Unit,
 ) {
-    BotaoBarra(aoTocar = acoes::abrirArvore, descricao = "Cadernos") { IconeMenu() }
+    var pulsoDesfazer by remember { mutableStateOf(0) }
+    var pulsoRefazer by remember { mutableStateOf(0) }
+
+    BotaoBarra(aoTocar = acoes::abrirArvore, vertical = vertical, descricao = "Cadernos") { IconeMenu() }
     if (!vertical && !flutuante) {
         ChipCadernoAtual(nome = estado.nomeCadernoAtual, aoTocar = acoes::abrirArvore)
     }
@@ -204,52 +225,82 @@ private fun Itens(
     Separador(vertical)
     BotoesEspessura(estado, vertical)
     Separador(vertical)
-    BotaoCor(estado, acoes)
+    BotaoCor(estado, acoes, vertical)
     BotaoBorracha(estado, vertical)
+    val lacoAtivo = estado.ferramenta == Ferramenta.LACO
     BotaoBarra(
         aoTocar = { estado.ferramenta = Ferramenta.LACO },
-        selecionado = estado.ferramenta == Ferramenta.LACO,
+        selecionado = lacoAtivo,
+        vertical = vertical,
         descricao = "Selecionar",
-    ) { IconeLaco() }
-    BotaoInserir(acoes)
+    ) { IconeLaco(ativo = lacoAtivo) }
+    BotaoInserir(acoes, vertical)
     Separador(vertical)
-    BotaoBarra(aoTocar = acoes::desfazer, habilitado = estado.podeDesfazer, descricao = "Desfazer") {
-        IconeDesfazer()
+    BotaoBarra(
+        aoTocar = {
+            pulsoDesfazer++
+            acoes.desfazer()
+        },
+        habilitado = estado.podeDesfazer,
+        vertical = vertical,
+        descricao = "Desfazer",
+    ) {
+        IconeDesfazer(pulso = pulsoDesfazer)
     }
-    BotaoBarra(aoTocar = acoes::refazer, habilitado = estado.podeRefazer, descricao = "Refazer") {
-        IconeRefazer()
+    BotaoBarra(
+        aoTocar = {
+            pulsoRefazer++
+            acoes.refazer()
+        },
+        habilitado = estado.podeRefazer,
+        vertical = vertical,
+        descricao = "Refazer",
+    ) {
+        IconeRefazer(pulso = pulsoRefazer)
     }
-    BotaoBarra(aoTocar = { estado.modoFoco = true }, descricao = "Modo foco") {
+    BotaoBarra(aoTocar = { estado.modoFoco = true }, vertical = vertical, descricao = "Modo foco") {
         IconeFoco(expandir = false)
     }
-    MenuMais(estado, acoes, abrirAjustes)
+    MenuMais(estado, acoes, vertical, abrirAjustes)
 }
 
 @Composable
 private fun ChipCadernoAtual(nome: String, aoTocar: () -> Unit) {
     val tokens = LocalTokensVisual.current
     val forma = RoundedCornerShape(tokens.raioBotao)
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         Modifier
-            .widthIn(max = 180.dp)
+            .escalaPressionado(interactionSource, 0.95f)
+            .widthIn(max = 192.dp)
             .heightIn(min = if (tokens.densidadeCompacta) 34.dp else 36.dp)
             .clip(forma)
             .background(tokens.superficieCard, forma)
             .border(tokens.larguraBorda, tokens.borda, forma)
-            .clickable(role = Role.Button, onClick = aoTocar)
+            .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = aoTocar)
             .semantics { contentDescription = "Caderno atual: $nome" }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        IconeCaderno(destaque = false, alfa = 0.85f, modifier = Modifier.size(16.dp))
-        Text(
-            text = nome,
-            style = MaterialTheme.typography.labelLarge,
-            color = tokens.textoPrincipal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        IconeCaderno(destaque = true, alfa = 0.95f, modifier = Modifier.size(16.dp))
+        AnimatedContent(
+            targetState = nome,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "nomeCadernoChip",
+            modifier = Modifier.weight(1f, fill = false),
+        ) { texto ->
+            Text(
+                text = texto,
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textoPrincipal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario.copy(alpha = 0.7f)) {
+            IconeSetaDireita(Modifier.size(13.dp))
+        }
     }
 }
 
@@ -273,10 +324,12 @@ private fun BotaoPincel(estado: EstadoApp, grupo: TipoPincel, vertical: Boolean)
         BotaoBarra(
             aoTocar = { if (selecionado && variantes.size > 1) aberto = true else estado.escolherGrupo(grupo) },
             selecionado = selecionado,
+            vertical = vertical,
             descricao = descricao,
         ) {
             if (variantes.size > 1) {
                 Column(
+                    modifier = Modifier.padding(bottom = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -284,23 +337,29 @@ private fun BotaoPincel(estado: EstadoApp, grupo: TipoPincel, vertical: Boolean)
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        IconePincel(atual, corTinta, Modifier.size(22.dp))
-                        MicroSetaMenu(alpha = if (selecionado) 0.9f else 0.5f)
+                        IconePincel(atual, corTinta, Modifier.size(22.dp), ativo = selecionado)
+                        MicroSetaMenu(alpha = if (selecionado) 0.9f else 0.5f, aberto = aberto)
                     }
                     if (selecionado || !vertical) {
-                        Text(
-                            text = atual.rotuloVariante,
-                            fontSize = if (vertical) 8.5.sp else 9.sp,
-                            lineHeight = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = LocalContentColor.current.copy(alpha = if (selecionado) 0.9f else 0.68f),
-                            modifier = if (vertical) Modifier.widthIn(max = 48.dp) else Modifier,
-                        )
+                        AnimatedContent(
+                            targetState = atual.rotuloVariante,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+                            label = "variantePincel",
+                        ) { rotulo ->
+                            Text(
+                                text = rotulo,
+                                fontSize = if (vertical) 8.5.sp else 9.sp,
+                                lineHeight = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = LocalContentColor.current.copy(alpha = if (selecionado) 0.9f else 0.68f),
+                                modifier = if (vertical) Modifier.widthIn(max = 48.dp) else Modifier,
+                            )
+                        }
                     }
                 }
             } else {
-                IconePincel(atual, corTinta, Modifier.size(22.dp))
+                IconePincel(atual, corTinta, Modifier.size(22.dp), ativo = selecionado)
             }
         }
         if (variantes.size > 1) {
@@ -395,12 +454,18 @@ private fun BotoesEspessura(estado: EstadoApp, vertical: Boolean) {
                     targetValue = if (selecionado) tokens.superficieCardAtivo else Color.Transparent,
                     label = "fundoEspessura$i",
                 )
+                val interactionSource = remember { MutableInteractionSource() }
                 Box(
                     Modifier
+                        .escalaPressionado(interactionSource, 0.90f)
                         .size(tamItem)
                         .clip(formaItem)
                         .background(fundoItem, formaItem)
-                        .clickable(role = Role.Button) {
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button,
+                        ) {
                             if (selecionado) aberto = true else estado.escolherIndiceTamanho(i)
                         }
                         .semantics { contentDescription = "Espessura ${i + 1}: ${formatarDp(lista[i])}" },
@@ -456,17 +521,24 @@ private fun BolinhaTamanho(
 ) {
     val tokens = LocalTokensVisual.current
     val maximo = EstadoApp.faixaTamanho(pincel).endInclusive
-    val diametro = (sqrt(tamanho / maximo) * diametroMaximoDp).coerceIn(3f, diametroMaximoDp).dp
-    val corCompose = corDoPincel(cor, pincel)
+    val diametroAlvo = (sqrt(tamanho / maximo) * diametroMaximoDp).coerceIn(3f, diametroMaximoDp)
+    val diametro by animateFloatAsState(diametroAlvo, CadernoMotion.molaSuave, label = "diametroBolinha")
+    val corCompose by animateColorAsState(corDoPincel(cor, pincel), tween(180), label = "corBolinha")
+    val progressoAnel by animateFloatAsState(if (selecionado) 1f else 0f, CadernoMotion.molaIcone, label = "anelBolinha")
     val contorno = tokens.textoSecundario.copy(alpha = 0.45f)
     val precisaContorno = corCompose.luminance() > 0.8f || (tokens.escuro && corCompose.luminance() < 0.08f)
 
     Canvas(Modifier.size(tamanhoCanvas)) {
-        val r = diametro.toPx() / 2f
+        val r = diametro.dp.toPx() / 2f
         drawCircle(corCompose, r)
         if (precisaContorno) drawCircle(contorno, r, style = Stroke(1.dp.toPx()))
-        if (selecionado) {
-            drawCircle(corAnel, size.minDimension / 2f - 1.5.dp.toPx(), style = Stroke(1.8.dp.toPx()))
+        if (progressoAnel > 0.02f) {
+            val raioAnel = (size.minDimension / 2f - 1.5.dp.toPx()) * (0.78f + 0.22f * progressoAnel)
+            drawCircle(
+                color = corAnel.copy(alpha = progressoAnel.coerceIn(0f, 1f)),
+                radius = raioAnel,
+                style = Stroke(1.8.dp.toPx()),
+            )
         }
     }
 }
@@ -590,20 +662,28 @@ private fun PainelEspessura(estado: EstadoApp) {
     }
 }
 
-/** Uma onda com a espessura escolhida (em dp, como no zoom 100%), na cor atual. */
+/** Uma onda viva com a espessura escolhida (em dp, como no zoom 100%), na cor atual. */
 @Composable
 private fun PreviaTraco(tamanho: Float, pincel: TipoPincel, cor: Int, modifier: Modifier) {
-    val corCompose = corDoPincel(cor, pincel)
+    val tamanhoAnimado by animateFloatAsState(tamanho, CadernoMotion.molaSuave, label = "previaTamanho")
+    val corCompose by animateColorAsState(corDoPincel(cor, pincel), tween(180), label = "previaCor")
+    val transicao = rememberInfiniteTransition(label = "previaOnda")
+    val fase by transicao.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "faseOnda",
+    )
     Canvas(modifier) {
-        val largura = tamanho.dp.toPx().coerceAtMost(size.height)
-        val margem = largura / 2f + 8.dp.toPx()
+        val largura = tamanhoAnimado.dp.toPx().coerceAtMost(size.height)
+        val margem = largura / 2f + 10.dp.toPx()
         val amplitude = ((size.height - largura) / 2f).coerceIn(0f, 10.dp.toPx())
         val meio = size.height / 2f
         val caminho = Path()
         val passos = 48
         for (k in 0..passos) {
             val x = margem + (size.width - 2 * margem) * k / passos
-            val y = meio - amplitude * sin(2 * PI * k / passos).toFloat()
+            val y = meio - amplitude * sin(2 * PI * k / passos + fase).toFloat()
             if (k == 0) caminho.moveTo(x, y) else caminho.lineTo(x, y)
         }
         val ponta = if (pincel == TipoPincel.MARCA_TEXTO) StrokeCap.Butt else StrokeCap.Round
@@ -614,12 +694,24 @@ private fun PreviaTraco(tamanho: Float, pincel: TipoPincel, cor: Int, modifier: 
 // --- Cor ---
 
 @Composable
-private fun BotaoCor(estado: EstadoApp, acoes: AcoesCanvas) {
+private fun BotaoCor(estado: EstadoApp, acoes: AcoesCanvas, vertical: Boolean) {
     val tokens = LocalTokensVisual.current
     val posicao = remember { Guardado<LayoutCoordinates>() }
-    val cor = Color(estado.cor)
+    val cor by animateColorAsState(Color(estado.cor), tween(180), label = "corAtualBotao")
     val corSeparacao = tokens.superficieBarra
-    val corAnelExterno = tokens.bordaForte.copy(alpha = 0.8f)
+    val arcoPrismatico = remember {
+        Brush.sweepGradient(
+            listOf(
+                Color(0xFFEF4444),
+                Color(0xFFF59E0B),
+                Color(0xFF10B981),
+                Color(0xFF3B82F6),
+                Color(0xFF8B5CF6),
+                Color(0xFFEC4899),
+                Color(0xFFEF4444),
+            ),
+        )
+    }
 
     BotaoBarra(
         aoTocar = {
@@ -631,13 +723,19 @@ private fun BotaoCor(estado: EstadoApp, acoes: AcoesCanvas) {
             }
         },
         modifier = Modifier.onGloballyPositioned { posicao.valor = it },
+        vertical = vertical,
         descricao = "Cor",
     ) {
         Canvas(Modifier.size(26.dp)) {
             val r = size.minDimension / 2f
-            drawCircle(cor, r - 2.8.dp.toPx())
-            drawCircle(corSeparacao, r - 1.7.dp.toPx(), style = Stroke(1.6.dp.toPx()))
-            drawCircle(corAnelExterno, r - 0.7.dp.toPx(), style = Stroke(1.3.dp.toPx()))
+            drawCircle(cor, r - 3.0.dp.toPx())
+            drawCircle(corSeparacao, r - 1.8.dp.toPx(), style = Stroke(1.6.dp.toPx()))
+            drawCircle(
+                brush = arcoPrismatico,
+                radius = r - 0.7.dp.toPx(),
+                alpha = 0.85f,
+                style = Stroke(1.5.dp.toPx()),
+            )
         }
     }
 }
@@ -654,9 +752,11 @@ private fun BotaoBorracha(estado: EstadoApp, vertical: Boolean) {
         BotaoBarra(
             aoTocar = { if (selecionada) aberto = true else estado.ferramenta = Ferramenta.BORRACHA },
             selecionado = selecionada,
+            vertical = vertical,
             descricao = "Borracha ($rotuloModo)",
         ) {
             Column(
+                modifier = Modifier.padding(bottom = if (selecionada) 3.dp else 0.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -664,17 +764,23 @@ private fun BotaoBorracha(estado: EstadoApp, vertical: Boolean) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    IconeBorracha(estado.modoBorracha == ModoBorracha.INTEIRO, Modifier.size(22.dp))
-                    if (selecionada) MicroSetaMenu(alpha = 0.9f)
+                    IconeBorracha(estado.modoBorracha == ModoBorracha.INTEIRO, Modifier.size(22.dp), ativo = selecionada)
+                    if (selecionada) MicroSetaMenu(alpha = 0.9f, aberto = aberto)
                 }
                 if (selecionada) {
-                    Text(
-                        text = rotuloModo,
-                        fontSize = if (vertical) 8.5.sp else 9.sp,
-                        lineHeight = 10.sp,
-                        maxLines = 1,
-                        color = LocalContentColor.current.copy(alpha = 0.88f),
-                    )
+                    AnimatedContent(
+                        targetState = rotuloModo,
+                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+                        label = "modoBorrachaRotulo",
+                    ) { rotulo ->
+                        Text(
+                            text = rotulo,
+                            fontSize = if (vertical) 8.5.sp else 9.sp,
+                            lineHeight = 10.sp,
+                            maxLines = 1,
+                            color = LocalContentColor.current.copy(alpha = 0.88f),
+                        )
+                    }
                 }
             }
         }
@@ -783,6 +889,7 @@ private fun PainelBorracha(estado: EstadoApp) {
         }
 
         // Prévia em tamanho real (1:1): círculo na cor contrastante sobre o papel do caderno.
+        val diametroAnimado by animateFloatAsState(estado.tamanhoBorracha, CadernoMotion.molaSuave, label = "borrachaPrevia")
         Box(
             Modifier
                 .fillMaxWidth()
@@ -793,7 +900,7 @@ private fun PainelBorracha(estado: EstadoApp) {
             contentAlignment = Alignment.Center,
         ) {
             val pelaPressao = estado.borrachaPelaPressao
-            Canvas(Modifier.size(estado.tamanhoBorracha.dp)) {
+            Canvas(Modifier.size(diametroAnimado.dp)) {
                 val raioExterno = (size.minDimension / 2f - 0.75.dp.toPx()).coerceAtLeast(1f)
                 drawCircle(corCirculo, raioExterno, style = Stroke(1.3.dp.toPx()))
                 if (pelaPressao) {
@@ -812,14 +919,18 @@ private fun PainelBorracha(estado: EstadoApp) {
 // --- Inserir ---
 
 @Composable
-private fun BotaoInserir(acoes: AcoesCanvas) {
-    val tokens = LocalTokensVisual.current
+private fun BotaoInserir(acoes: AcoesCanvas, vertical: Boolean) {
     var aberto by remember { mutableStateOf(false) }
 
     Box {
-        BotaoBarra(aoTocar = { aberto = true }, descricao = "Inserir") { IconeInserir() }
+        BotaoBarra(
+            aoTocar = { aberto = true },
+            selecionado = aberto,
+            vertical = vertical,
+            descricao = "Inserir",
+        ) { IconeInserir(aberto = aberto) }
         MenuEstilizado(expanded = aberto, onDismissRequest = { aberto = false }) {
-            Column(Modifier.widthIn(min = 240.dp, max = 280.dp)) {
+            Column(Modifier.widthIn(min = 248.dp, max = 288.dp)) {
                 ItemMenuInserir(
                     icone = { IconeImagem() },
                     titulo = "Imagem…",
@@ -863,15 +974,24 @@ private fun ItemMenuInserir(
     aoTocar: () -> Unit,
 ) {
     val tokens = LocalTokensVisual.current
+    val formaIcone = RoundedCornerShape((tokens.raioBotao - 2.dp).coerceAtLeast(6.dp))
     DropdownMenuItem(
         leadingIcon = {
-            CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
-                icone()
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(formaIcone)
+                    .background(tokens.containerAcento.copy(alpha = 0.65f), formaIcone),
+                contentAlignment = Alignment.Center,
+            ) {
+                CompositionLocalProvider(LocalContentColor provides tokens.acento) {
+                    icone()
+                }
             }
         },
         text = {
             Column {
-                Text(titulo, style = MaterialTheme.typography.bodyMedium, color = tokens.textoPrincipal)
+                Text(titulo, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = tokens.textoPrincipal)
                 Text(legenda, style = MaterialTheme.typography.bodySmall, color = tokens.textoSecundario)
             }
         },
@@ -882,14 +1002,19 @@ private fun ItemMenuInserir(
 // --- Menu "⋮" ---
 
 @Composable
-private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> Unit) {
+private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, vertical: Boolean, abrirAjustes: () -> Unit) {
     val tokens = LocalTokensVisual.current
     var aberto by remember { mutableStateOf(false) }
     // Quantos traços apagar; null = confirmação fechada.
     var confirmarLimpar by remember { mutableStateOf<Int?>(null) }
 
     Box {
-        BotaoBarra(aoTocar = { aberto = true }, descricao = "Mais opções") { IconePontos(colunas = 1, linhas = 3) }
+        BotaoBarra(
+            aoTocar = { aberto = true },
+            selecionado = aberto,
+            vertical = vertical,
+            descricao = "Mais opções",
+        ) { IconePontos(colunas = 1, linhas = 3) }
         MenuEstilizado(expanded = aberto, onDismissRequest = { aberto = false }) {
             Column(
                 Modifier
@@ -897,11 +1022,19 @@ private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> 
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "Fundo e papel",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = tokens.textoSecundario,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompositionLocalProvider(LocalContentColor provides tokens.acento) {
+                        IconePaleta(Modifier.size(15.dp))
+                    }
+                    Text(
+                        text = "Fundo e papel",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.textoSecundario,
+                    )
+                }
 
                 // Grade visual 2x2 de padrões
                 val padroes = listOf(Fundo.LISO, Fundo.PONTOS, Fundo.LINHAS, Fundo.QUADRICULADO)
@@ -934,21 +1067,41 @@ private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> 
                         val selecionado = estado.papel == p
                         val corPapel = Color(p.corPapel)
                         val corCheck = if (p.escuro) Color.White else Color(0xFF18181B)
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val escala by animateFloatAsState(
+                            targetValue = if (selecionado) 1.08f else 1f,
+                            animationSpec = CadernoMotion.molaIcone,
+                            label = "escalaPapel${p.codigo}",
+                        )
+                        val corBorda by animateColorAsState(
+                            targetValue = if (selecionado) tokens.acento else tokens.bordaForte,
+                            label = "bordaPapel${p.codigo}",
+                        )
                         Box(
                             Modifier
+                                .escalaPressionado(interactionSource, 0.88f)
+                                .graphicsLayer { scaleX = escala; scaleY = escala }
                                 .size(38.dp)
                                 .clip(CircleShape)
                                 .background(corPapel, CircleShape)
                                 .border(
                                     width = if (selecionado) 2.2.dp else 1.dp,
-                                    color = if (selecionado) tokens.acento else tokens.bordaForte,
+                                    color = corBorda,
                                     shape = CircleShape,
                                 )
-                                .clickable(role = Role.RadioButton) { acoes.definirPapel(p) }
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = Role.RadioButton,
+                                ) { acoes.definirPapel(p) }
                                 .semantics { contentDescription = "Papel ${p.rotulo}" },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (selecionado) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = selecionado,
+                                enter = scaleIn(CadernoMotion.molaIcone) + fadeIn(),
+                                exit = scaleOut() + fadeOut(),
+                            ) {
                                 CompositionLocalProvider(LocalContentColor provides corCheck) {
                                     IconeCheck(Modifier.size(16.dp))
                                 }
@@ -1057,20 +1210,35 @@ private fun CartaoPadraoFundo(
     val tokens = LocalTokensVisual.current
     val forma = RoundedCornerShape(tokens.raioBotao)
     val formaPreview = RoundedCornerShape((tokens.raioBotao - 4.dp).coerceAtLeast(4.dp))
-    val corPapel = Color(papel.corPapel)
-    val corPonto = Color(papel.corPonto)
-    val corLinha = Color(papel.corLinha)
+    val corPapel by animateColorAsState(Color(papel.corPapel), tween(200), label = "cartaoPapel")
+    val corPonto by animateColorAsState(Color(papel.corPonto), tween(200), label = "cartaoPonto")
+    val corLinha by animateColorAsState(Color(papel.corLinha), tween(200), label = "cartaoLinha")
+    val corFundo by animateColorAsState(
+        if (selecionado) tokens.superficieCardAtivo else tokens.superficieCard,
+        label = "cartaoFundo",
+    )
+    val corBorda by animateColorAsState(
+        if (selecionado) tokens.acento else tokens.borda,
+        label = "cartaoBorda",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
 
     Column(
         modifier
+            .escalaPressionado(interactionSource, 0.94f)
             .clip(forma)
-            .background(if (selecionado) tokens.superficieCardAtivo else tokens.superficieCard, forma)
+            .background(corFundo, forma)
             .border(
                 width = if (selecionado) 1.5.dp else tokens.larguraBorda,
-                color = if (selecionado) tokens.acento else tokens.borda,
+                color = corBorda,
                 shape = forma,
             )
-            .clickable(role = Role.RadioButton, onClick = aoTocar)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = aoTocar,
+            )
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -1131,7 +1299,11 @@ private fun CartaoPadraoFundo(
                 color = if (selecionado) tokens.sobreContainerAcento else tokens.textoPrincipal,
                 maxLines = 1,
             )
-            if (selecionado) {
+            AnimatedVisibility(
+                visible = selecionado,
+                enter = scaleIn(CadernoMotion.molaIcone) + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+            ) {
                 CompositionLocalProvider(LocalContentColor provides tokens.acento) {
                     IconeCheck(Modifier.size(13.dp))
                 }
@@ -1216,11 +1388,13 @@ private fun BotaoBarra(
     modifier: Modifier = Modifier,
     selecionado: Boolean = false,
     habilitado: Boolean = true,
+    vertical: Boolean = false,
     descricao: String? = null,
     conteudo: @Composable () -> Unit,
 ) {
     val tokens = LocalTokensVisual.current
     val forma = RoundedCornerShape(tokens.raioBotao)
+    val interactionSource = remember { MutableInteractionSource() }
     val fundo by animateColorAsState(
         targetValue = if (selecionado) tokens.containerAcento else Color.Transparent,
         label = "fundoBotaoBarra",
@@ -1239,17 +1413,32 @@ private fun BotaoBarra(
     }
     val tamanhoMin = if (tokens.densidadeCompacta) 40.dp else 44.dp
     val padHorizontal = if (tokens.densidadeCompacta) 6.dp else 8.dp
-    val corConteudo = if (selecionado) tokens.sobreContainerAcento else tokens.textoPrincipal
+    val corConteudo by animateColorAsState(
+        targetValue = if (selecionado) tokens.sobreContainerAcento else tokens.textoPrincipal,
+        label = "conteudoBotaoBarra",
+    )
+    val progressoPilula by animateFloatAsState(
+        targetValue = if (selecionado) 1f else 0f,
+        animationSpec = CadernoMotion.molaIcone,
+        label = "pilulaAtiva",
+    )
 
     Box(
         modifier
+            .escalaPressionado(interactionSource, 0.91f)
             .sizeIn(minWidth = tamanhoMin, minHeight = tamanhoMin)
             .clip(forma)
             .background(fundo, forma)
             .then(
                 if (larguraBorda > 0.dp) Modifier.border(larguraBorda, corBorda, forma) else Modifier,
             )
-            .clickable(enabled = habilitado, role = Role.Button, onClick = aoTocar)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = habilitado,
+                role = Role.Button,
+                onClick = aoTocar,
+            )
             .then(if (descricao != null) Modifier.semantics { contentDescription = descricao } else Modifier)
             .padding(horizontal = padHorizontal)
             .alpha(if (habilitado) 1f else 0.38f),
@@ -1257,6 +1446,30 @@ private fun BotaoBarra(
     ) {
         CompositionLocalProvider(LocalContentColor provides corConteudo) {
             conteudo()
+        }
+        if (progressoPilula > 0.02f) {
+            val corPilula = tokens.acento.copy(alpha = progressoPilula.coerceIn(0f, 1f))
+            if (vertical) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 1.5.dp)
+                        .width(2.5.dp)
+                        .height(14.dp * progressoPilula)
+                        .clip(CircleShape)
+                        .background(corPilula),
+                )
+            } else {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 1.5.dp)
+                        .width(14.dp * progressoPilula)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(corPilula),
+                )
+            }
         }
     }
 }
@@ -1336,16 +1549,19 @@ private fun <T> SeletorSegmentado(
 }
 
 @Composable
-private fun MicroSetaMenu(alpha: Float = 0.8f) {
+private fun MicroSetaMenu(alpha: Float = 0.8f, aberto: Boolean = false) {
     val cor = LocalContentColor.current.copy(alpha = alpha)
+    val rotacao by animateFloatAsState(if (aberto) 180f else 0f, CadernoMotion.molaIcone, label = "microSeta")
     Canvas(Modifier.size(7.dp, 5.dp)) {
-        val p = Path().apply {
-            moveTo(0.5f, 0.5f)
-            lineTo(size.width - 0.5f, 0.5f)
-            lineTo(size.width / 2f, size.height - 0.5f)
-            close()
+        rotate(rotacao, pivot = Offset(size.width / 2f, size.height / 2f)) {
+            val p = Path().apply {
+                moveTo(0.5f, 0.5f)
+                lineTo(size.width - 0.5f, 0.5f)
+                lineTo(size.width / 2f, size.height - 0.5f)
+                close()
+            }
+            drawPath(p, cor)
         }
-        drawPath(p, cor)
     }
 }
 

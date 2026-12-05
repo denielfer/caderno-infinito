@@ -1,21 +1,27 @@
 package br.caderno.ui
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import androidx.compose.ui.graphics.toArgb
 import br.caderno.FiltroDeToque
 import br.caderno.Papel
 import br.caderno.Ponto
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -133,6 +139,54 @@ class AnelDeCoresView(context: Context) : View(context) {
 
     private var sub: SubAberta? = null
 
+    // --- Animações (120fps) ---
+    private var progressoAbertura = 1f
+    private var progressoRoda = 1f
+    private var progressoSub = 1f
+    private var centroAnterior = Ponto(0f, 0f)
+    private var centroVisual = Ponto(0f, 0f)
+    private var ultimoQuadroMs = 0L
+    private val escalaEspacos = FloatArray(8) { 1f }
+    private val escalaTons = FloatArray(TonsDeCor.QUANTIDADE) { 1f }
+    private val rectArco = RectF()
+
+    private val animAbertura = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 230L
+        interpolator = OvershootInterpolator(1.1f)
+        addUpdateListener {
+            progressoAbertura = it.animatedValue as Float
+            invalidate()
+        }
+    }
+    private val animRoda = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 210L
+        interpolator = DecelerateInterpolator(1.8f)
+        addUpdateListener {
+            progressoRoda = it.animatedValue as Float
+            invalidate()
+        }
+    }
+    private val animSub = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 210L
+        interpolator = OvershootInterpolator(1.08f)
+        addUpdateListener {
+            progressoSub = it.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    private fun cancelarAnimacoes() {
+        animAbertura.cancel()
+        animRoda.cancel()
+        animSub.cancel()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        cancelarAnimacoes()
+        removeCallbacks(aoPermanecer)
+    }
+
     // --- Desenho ---
     private var corPainel = 0xFFF8F8F8.toInt()
     private var corBorda = 0xFFFFFFFF.toInt()
@@ -200,6 +254,7 @@ class AnelDeCoresView(context: Context) : View(context) {
 
     fun fechar() {
         if (!aberto) return
+        cancelarAnimacoes()
         modo = Modo.FECHADO
         botao = 0
         botaoSegurado = false
@@ -211,6 +266,7 @@ class AnelDeCoresView(context: Context) : View(context) {
     }
 
     private fun abrir(x: Float, y: Float, novoModo: Modo, botaoApertado: Int) {
+        cancelarAnimacoes()
         cancelarGesto()
         modo = novoModo
         botao = botaoApertado
@@ -221,24 +277,37 @@ class AnelDeCoresView(context: Context) : View(context) {
         pedidoX = x
         pedidoY = y
         centro = encaixar(x, y)
+        centroAnterior = centro
+        centroVisual = centro
         destaque = null
+        escalaEspacos.fill(1f)
+        escalaTons.fill(1f)
+        ultimoQuadroMs = SystemClock.uptimeMillis()
         val hsv = GeometriaAnel.argbParaHsv(corAtual)
         matiz = hsv[0]
         saturacao = hsv[1]
         brilho = hsv[2]
+        progressoAbertura = 0f
+        progressoRoda = 1f
+        progressoSub = 1f
         visibility = VISIBLE
+        animAbertura.start()
         invalidate()
     }
 
     private fun abrirRoda() {
         if (modo == Modo.RODA) return
         modo = Modo.RODA
+        centroAnterior = centro
         // Se a roda não couber embaixo, sobe o conjunto todo o necessário.
         centro = encaixar(centro.x, centro.y)
         pedidoX = centro.x
         pedidoY = centro.y
         destaque = null
         pararPermanencia()
+        progressoRoda = 0f
+        animRoda.cancel()
+        animRoda.start()
         invalidate()
     }
 
@@ -302,6 +371,10 @@ class AnelDeCoresView(context: Context) : View(context) {
         if (gesto == Gesto.ANEL) gesto = Gesto.SUB
         sub = s
         permanencia.bloquear()
+        escalaTons.fill(1f)
+        progressoSub = 0f
+        animSub.cancel()
+        animSub.start()
         invalidate()
     }
 
@@ -635,32 +708,105 @@ class AnelDeCoresView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (!aberto) return
-        canvas.drawColor(corEscurecer)
-        desenharAnel(canvas)
+        val agora = SystemClock.uptimeMillis()
+        val dt = (agora - ultimoQuadroMs).coerceIn(1L, 48L)
+        ultimoQuadroMs = agora
+        val fatorSuave = 1f - exp(-dt / 42f)
+        var precisaOutroQuadro = false
+
+        for (i in 0 until min(cores.size, geo.quantidade)) {
+            val alvo = if (destaque == i) 1.22f else 1f
+            val diff = alvo - escalaEspacos[i]
+            if (abs(diff) > 0.004f) {
+                escalaEspacos[i] += diff * fatorSuave
+                precisaOutroQuadro = true
+            } else {
+                escalaEspacos[i] = alvo
+            }
+        }
+
+        val sAtual = sub
+        if (sAtual != null) {
+            for (k in sAtual.tons.cores.indices) {
+                val alvo = if (sAtual.tom == k) 1.25f else 1f
+                val diff = alvo - escalaTons[k]
+                if (abs(diff) > 0.004f) {
+                    escalaTons[k] += diff * fatorSuave
+                    precisaOutroQuadro = true
+                } else {
+                    escalaTons[k] = alvo
+                }
+            }
+        }
+
+        val pRoda = if (modo == Modo.RODA) progressoRoda else 1f
+        centroVisual = Ponto(
+            centroAnterior.x + (centro.x - centroAnterior.x) * pRoda,
+            centroAnterior.y + (centro.y - centroAnterior.y) * pRoda,
+        )
+
+        val fAbertura = progressoAbertura.coerceIn(0f, 1f)
+        canvas.drawColor(corComFatorAlfa(corEscurecer, fAbertura))
+
+        val progPermanencia = if (sAtual == null && permanencia.alvo != null) {
+            permanencia.progresso(agora).also {
+                if (it in 0.01f..0.99f) precisaOutroQuadro = true
+            }
+        } else {
+            0f
+        }
+
+        desenharAnel(canvas, progPermanencia)
         if (modo == Modo.RODA) desenharRoda(canvas) else desenharBotaoRoda(canvas)
         if (carregando) desenharBolinha(canvas)
-        sub?.let { desenharSub(canvas, it) }
+        sAtual?.let { desenharSub(canvas, it) }
+
+        if (precisaOutroQuadro) postInvalidateOnAnimation()
+    }
+
+    private fun corComFatorAlfa(cor: Int, fator: Float): Int {
+        val alfaBase = (cor ushr 24) and 0xFF
+        val novoAlfa = (alfaBase * fator.coerceIn(0f, 1f)).toInt().coerceIn(0, 255)
+        return (cor and 0x00FFFFFF) or (novoAlfa shl 24)
     }
 
     private fun desenharSub(canvas: Canvas, s: SubAberta) {
         val d = densidade
         val l = s.leiaute
-        canvas.drawColor(corEscurecerSub)
+        val p = progressoSub
+        val pAlfa = p.coerceIn(0f, 1f)
+        canvas.drawColor(corComFatorAlfa(corEscurecerSub, pAlfa))
+
         s.indice.takeIf { it in cores.indices }?.let {
-            desenharCorComBorda(canvas, l.pivo.x, l.pivo.y, geoSub.raioPivo, cores[it])
+            val rPivo = geoSub.raioPivo * (0.88f + 0.12f * p)
+            desenharCorComBorda(canvas, l.pivo.x, l.pivo.y, rPivo, cores[it])
         }
+
+        val nTons = s.tons.cores.size
         for (k in s.tons.cores.indices) {
-            val p = geoSub.posicaoTom(l, k)
-            val r = geoSub.raioTom * if (s.tom == k) 1.25f else 1f
-            desenharCorComBorda(canvas, p.x, p.y, r, s.tons.cores[k])
-            if (k == s.tons.original) contorno(canvas, p.x, p.y, r + 5f * d, 0xE6FFFFFF.toInt(), 1.75f * d)
+            val atraso = if (nTons > 1) k * 0.045f else 0f
+            val local = ((p - atraso) / (1f - atraso).coerceAtLeast(0.2f)).coerceIn(0f, 1.15f)
+            val alvo = geoSub.posicaoTom(l, k)
+            val px = l.pivo.x + (alvo.x - l.pivo.x) * local
+            val py = l.pivo.y + (alvo.y - l.pivo.y) * local
+            val r = geoSub.raioTom * escalaTons[k] * (0.35f + 0.65f * local.coerceAtLeast(0f))
+            if (r > 0.5f) {
+                if (s.tom == k) {
+                    circulo(canvas, px, py, r + 5f * d, corComFatorAlfa(s.tons.cores[k] or OPACO, 0.25f))
+                }
+                desenharCorComBorda(canvas, px, py, r, s.tons.cores[k])
+                if (k == s.tons.original) contorno(canvas, px, py, r + 5f * d, corComFatorAlfa(0xE6FFFFFF.toInt(), pAlfa), 1.75f * d)
+            }
         }
+
         val x = geoSub.centroX(l)
-        pintaPainelSombra.color = corPainel
-        canvas.drawCircle(x.x, x.y, geoSub.raioX, pintaPainelSombra)
-        contorno(canvas, x.x, x.y, geoSub.raioX, corContorno, 1f * d)
-        val b = geoSub.raioX * 0.42f
-        pintaTraco.color = corMarca
+        val escX = p.coerceAtLeast(0.01f)
+        val rx = geoSub.raioX * escX
+        pintaPainelSombra.color = corComFatorAlfa(corPainel, pAlfa)
+        canvas.drawCircle(x.x, x.y, rx, pintaPainelSombra)
+        contorno(canvas, x.x, x.y, rx, corComFatorAlfa(corContorno, pAlfa), 1f * d)
+        val b = rx * 0.42f
+        pintaTraco.color = corComFatorAlfa(corMarca, pAlfa)
         pintaTraco.strokeWidth = 2.5f * d
         pintaTraco.strokeCap = Paint.Cap.ROUND
         canvas.drawLine(x.x - b, x.y - b, x.x + b, x.y + b, pintaTraco)
@@ -668,86 +814,133 @@ class AnelDeCoresView(context: Context) : View(context) {
         pintaTraco.strokeCap = Paint.Cap.BUTT
     }
 
-    private fun desenharAnel(canvas: Canvas) {
+    private fun desenharAnel(canvas: Canvas, progPermanencia: Float) {
         val d = densidade
-        val raioFundo = geo.raioExterno + geo.espaco * 0.6f
-        pintaPainelSombra.color = corPainel
-        canvas.drawCircle(centro.x, centro.y, raioFundo, pintaPainelSombra)
-        contorno(canvas, centro.x, centro.y, raioFundo, corContorno, 1f * d)
+        val p = progressoAbertura
+        val pAlfa = p.coerceIn(0f, 1f)
+        val c = centroVisual
+        val raioFundo = (geo.raioExterno + geo.espaco * 0.6f) * (0.68f + 0.32f * p)
+        pintaPainelSombra.color = corComFatorAlfa(corPainel, pAlfa)
+        canvas.drawCircle(c.x, c.y, raioFundo, pintaPainelSombra)
+        contorno(canvas, c.x, c.y, raioFundo, corComFatorAlfa(corContorno, pAlfa), 1f * d)
 
         // No meio, a cor atual com anel sutil.
-        val rCentro = geo.raioCor * 0.55f
-        circulo(canvas, centro.x, centro.y, rCentro, corAtual)
-        contorno(canvas, centro.x, centro.y, rCentro, corBorda, 1.5f * d)
-        contorno(canvas, centro.x, centro.y, rCentro + 1.25f * d, corContorno, 1f * d)
+        val rCentro = geo.raioCor * 0.55f * (0.6f + 0.4f * p).coerceAtLeast(0.01f)
+        circulo(canvas, c.x, c.y, rCentro, corComFatorAlfa(corAtual, pAlfa))
+        contorno(canvas, c.x, c.y, rCentro, corComFatorAlfa(corBorda, pAlfa), 1.5f * d)
+        contorno(canvas, c.x, c.y, rCentro + 1.25f * d, corComFatorAlfa(corContorno, pAlfa), 1f * d)
 
-        for (i in 0 until min(cores.size, geo.quantidade)) {
-            val p = geo.posicaoEspaco(centro, i)
-            val r = geo.raioCor * if (destaque == i) 1.18f else 1f
-            desenharCorComBorda(canvas, p.x, p.y, r, cores[i])
+        val qtd = min(cores.size, geo.quantidade)
+        for (i in 0 until qtd) {
+            val atraso = i * 0.03f
+            val local = ((p - atraso) / (1f - atraso).coerceAtLeast(0.2f)).coerceIn(0f, 1.15f)
+            val alvo = geo.posicaoEspaco(c, i)
+            val px = c.x + (alvo.x - c.x) * local
+            val py = c.y + (alvo.y - c.y) * local
+            val r = geo.raioCor * escalaEspacos[i] * (0.35f + 0.65f * local.coerceAtLeast(0f))
+            if (r <= 0.5f) continue
+
+            if (escalaEspacos[i] > 1.03f) {
+                val tHalo = ((escalaEspacos[i] - 1f) / 0.22f).coerceIn(0f, 1f)
+                circulo(canvas, px, py, r + 6f * d * tHalo, corComFatorAlfa(cores[i] or OPACO, 0.24f * tHalo))
+            }
+
+            desenharCorComBorda(canvas, px, py, r, cores[i])
             if ((cores[i] or OPACO) == corAtual) {
-                contorno(canvas, p.x, p.y, r + 4.5f * d, corPainel, 2f * d)
-                contorno(canvas, p.x, p.y, r + 6.5f * d, corAcento, 2.5f * d)
+                contorno(canvas, px, py, r + 4.5f * d, corComFatorAlfa(corPainel, pAlfa), 2f * d)
+                contorno(canvas, px, py, r + 6.5f * d, corComFatorAlfa(corAcento, pAlfa), 2.5f * d)
+            }
+
+            // Arco de carregamento progressivo ao segurar sobre uma cor para abrir sub-cores
+            if (i == permanencia.alvo && progPermanencia > 0.04f) {
+                val rArco = r + 5.5f * d
+                rectArco.set(px - rArco, py - rArco, px + rArco, py + rArco)
+                pintaTraco.color = corAcento
+                pintaTraco.strokeWidth = 2.6f * d
+                pintaTraco.strokeCap = Paint.Cap.ROUND
+                canvas.drawArc(rectArco, -90f, 360f * progPermanencia, false, pintaTraco)
+                pintaTraco.strokeCap = Paint.Cap.BUTT
             }
         }
     }
 
     private fun desenharBotaoRoda(canvas: Canvas) {
-        val b = geo.centroBotaoRoda(centro)
-        pintaPainelSombra.color = corPainel
-        canvas.drawCircle(b.x, b.y, geo.raioBotaoRoda, pintaPainelSombra)
+        val p = progressoAbertura
+        val pAlfa = p.coerceIn(0f, 1f)
+        val b = geo.centroBotaoRoda(centroVisual)
+        val esc = (0.55f + 0.45f * p).coerceAtLeast(0.01f)
+        val rBotao = geo.raioBotaoRoda * esc
+        pintaPainelSombra.color = corComFatorAlfa(corPainel, pAlfa)
+        canvas.drawCircle(b.x, b.y, rBotao, pintaPainelSombra)
         canvas.save()
         canvas.translate(b.x, b.y)
-        canvas.drawCircle(0f, 0f, geo.raioBotaoRoda, pintaMatizes)
+        pintaMatizes.alpha = (255 * pAlfa).toInt()
+        canvas.drawCircle(0f, 0f, rBotao, pintaMatizes)
+        pintaMatizes.alpha = 255
         canvas.restore()
-        contorno(canvas, b.x, b.y, geo.raioBotaoRoda, corBorda, 2f * densidade)
-        contorno(canvas, b.x, b.y, geo.raioBotaoRoda + 1.5f * densidade, corContorno, 1f * densidade)
+        contorno(canvas, b.x, b.y, rBotao, corComFatorAlfa(corBorda, pAlfa), 2f * densidade)
+        contorno(canvas, b.x, b.y, rBotao + 1.5f * densidade, corComFatorAlfa(corContorno, pAlfa), 1f * densidade)
     }
 
     private fun desenharRoda(canvas: Canvas) {
         val d = densidade
-        val painel = geo.painelRoda(centro)
+        val p = progressoRoda
+        val pAlfa = p.coerceIn(0f, 1f)
+        val c = centroVisual
+        val painel = geo.painelRoda(c)
+        val esc = 0.92f + 0.08f * p
+        val pxCentro = (painel.esquerda + painel.direita) / 2f
+        val pyCentro = painel.topo
+
+        canvas.save()
+        canvas.scale(esc, esc, pxCentro, pyCentro)
+
         val raioPainel = raioPainelDp * d
-        pintaPainelSombra.color = corPainel
+        pintaPainelSombra.color = corComFatorAlfa(corPainel, pAlfa)
         canvas.drawRoundRect(painel.esquerda, painel.topo, painel.direita, painel.base, raioPainel, raioPainel, pintaPainelSombra)
-        pintaTraco.color = corContorno
+        pintaTraco.color = corComFatorAlfa(corContorno, pAlfa)
         pintaTraco.strokeWidth = 1f * d
         canvas.drawRoundRect(painel.esquerda, painel.topo, painel.direita, painel.base, raioPainel, raioPainel, pintaTraco)
 
         // Roda: sempre no brilho máximo, para ler bem os matizes; a amostra mostra a cor real.
-        val rc = geo.centroRoda(centro)
+        val rc = geo.centroRoda(c)
         val bmp = bitmapDaRoda()
+        pintaBitmap.alpha = (255 * pAlfa).toInt()
         canvas.drawBitmap(bmp, rc.x - bmp.width / 2f, rc.y - bmp.height / 2f, pintaBitmap)
-        contorno(canvas, rc.x, rc.y, geo.raioRoda, corContorno, 1f * d)
-        val m = geo.pontoNaRoda(centro, matiz, saturacao)
-        contorno(canvas, m.x, m.y, 7f * d, 0xFFFFFFFF.toInt(), 3f * d)
-        contorno(canvas, m.x, m.y, 8.5f * d, 0xCC000000.toInt(), 1.2f * d)
+        pintaBitmap.alpha = 255
+        contorno(canvas, rc.x, rc.y, geo.raioRoda, corComFatorAlfa(corContorno, pAlfa), 1f * d)
+        val m = geo.pontoNaRoda(c, matiz, saturacao)
+        contorno(canvas, m.x, m.y, 7f * d, corComFatorAlfa(0xFFFFFFFF.toInt(), pAlfa), 3f * d)
+        contorno(canvas, m.x, m.y, 8.5f * d, corComFatorAlfa(0xCC000000.toInt(), pAlfa), 1.2f * d)
 
         // Faixa de brilho: da cor no máximo, em cima, ao preto, embaixo.
-        val f = geo.faixaBrilho(centro)
+        val f = geo.faixaBrilho(c)
         val topo = GeometriaAnel.hsvParaArgb(matiz, saturacao, 1f)
         if (pintaFaixa.shader == null || chaveFaixa != topo) {
             pintaFaixa.shader = LinearGradient(0f, 0f, 0f, f.altura, topo, 0xFF000000.toInt(), Shader.TileMode.CLAMP)
             chaveFaixa = topo
         }
         val rf = 6f * d
+        pintaFaixa.alpha = (255 * pAlfa).toInt()
         canvas.save()
         canvas.translate(f.esquerda, f.topo)
         canvas.drawRoundRect(0f, 0f, f.largura, f.altura, rf, rf, pintaFaixa)
         canvas.restore()
-        pintaTraco.color = corContorno
+        pintaFaixa.alpha = 255
+        pintaTraco.color = corComFatorAlfa(corContorno, pAlfa)
         pintaTraco.strokeWidth = 1f * d
         canvas.drawRoundRect(f.esquerda, f.topo, f.direita, f.base, rf, rf, pintaTraco)
-        val yb = geo.yNaFaixa(centro, brilho)
+        val yb = geo.yNaFaixa(c, brilho)
         val alca = 4f * d
-        pintaPainelSombra.color = 0xFFFFFFFF.toInt()
+        pintaPainelSombra.color = corComFatorAlfa(0xFFFFFFFF.toInt(), pAlfa)
         canvas.drawRoundRect(f.esquerda - alca, yb - alca, f.direita + alca, yb + alca, alca, alca, pintaPainelSombra)
-        pintaTraco.color = 0xCC1E2025.toInt()
+        pintaTraco.color = corComFatorAlfa(0xCC1E2025.toInt(), pAlfa)
         pintaTraco.strokeWidth = 1.2f * d
         canvas.drawRoundRect(f.esquerda - alca, yb - alca, f.direita + alca, yb + alca, alca, alca, pintaTraco)
 
-        val a = geo.centroAmostra(centro)
+        val a = geo.centroAmostra(c)
         desenharCorComBorda(canvas, a.x, a.y, geo.raioAmostra, corEditada)
+        canvas.restore()
     }
 
     /** A bolinha que acompanha a ponta no arrasto; com o dedo, um pouco acima para não ficar escondida. */
