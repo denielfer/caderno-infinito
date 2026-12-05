@@ -75,7 +75,7 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 - Cada camada tem a miniatura do que aparece na tela nela, o **olho** e o **cadeado**. O cartão tracejado com **+**, embaixo das camadas, cria uma camada logo acima da ativa, que já fica ativa.
 - **Tocar no cartão** torna a camada ativa (fica destacada). O que se desenha, insere ou cola entra nela.
 - **Dedo segurando o cartão** o arrasta para mudar a ordem.
-- **Caneta segurando o cartão** abre o menu da camada (por enquanto, **Apagar camada**).
+- **Caneta segurando o cartão** abre o menu da camada (por enquanto, **Apagar camada**). Sem tirar a caneta da tela, dá para arrastar até **Apagar camada** (o item acende) e soltar ali para apagar. Soltando fora, o menu fica aberto e dá para tocar nele normalmente.
 - **Olho:** tocar (dedo ou caneta) oculta e mostra. **Caneta segurando no olho** ajusta a **opacidade**: sem tirar a ponta, subir aumenta e descer diminui, de 5 em 5% (cerca de 8 dp por passo), com um mini indicador ao lado mostrando o valor, como o tamanho da ponta com o botão 3. A pupila do olho fica mais clara conforme a opacidade. A camada é composta inteira, então traços que se cruzam não escurecem no cruzamento.
 - **Cadeado:** trava a camada; ela continua visível, mas não aceita desenho, borracha nem seleção (tentar avisa).
 - A **borracha**, o **Selecionar** e o segurar o dedo numa imagem só pegam o que está na camada ativa.

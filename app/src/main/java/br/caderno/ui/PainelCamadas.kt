@@ -63,6 +63,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -232,6 +236,9 @@ private fun CartaoCamadas(estado: EstadoCamadas, acoes: AcoesCamadas) {
     /** Ajustando a opacidade com a caneta segurando no olho: (camada, valor). */
     var ajuste by remember { mutableStateOf<Pair<String, Float>?>(null) }
     var menuDe by remember { mutableStateOf<String?>(null) }
+    // Onde está (na tela) o item Apagar do menu aberto, e se a caneta, ainda encostada, está nele.
+    var itemApagarNaTela by remember { mutableStateOf<Rect?>(null) }
+    var canetaNoItem by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(tokens.raioPainel),
@@ -282,7 +289,14 @@ private fun CartaoCamadas(estado: EstadoCamadas, acoes: AcoesCamadas) {
                         sendoArrastada = sendoArrastada,
                         acoes = acoes,
                         aoAjustarOpacidade = { v -> ajuste = v?.let { c.id to it } },
-                        aoAbrirMenu = { menuDe = c.id },
+                        aoAbrirMenu = { itemApagarNaTela = null; canetaNoItem = false; menuDe = c.id },
+                        itemDoMenu = { itemApagarNaTela },
+                        aoPassarNoItem = { canetaNoItem = it },
+                        aoSoltarNoItem = {
+                            menuDe = null
+                            canetaNoItem = false
+                            if (estado.lista.size > 1) acoes.pedirApagar(c.id)
+                        },
                         aoArrastar = { fase, dy ->
                             when (fase) {
                                 FaseArraste.COMECO -> { arrastando = c.id; deslocamento = 0f }
@@ -305,8 +319,10 @@ private fun CartaoCamadas(estado: EstadoCamadas, acoes: AcoesCamadas) {
                             if (menuDe == c.id) {
                                 PopupMenuCamada(
                                     podeApagar = exibidas.size > 1,
+                                    destacado = canetaNoItem,
+                                    aoPosicionarItem = { itemApagarNaTela = it },
                                     aoApagar = { menuDe = null; acoes.pedirApagar(c.id) },
-                                    aoFechar = { menuDe = null },
+                                    aoFechar = { menuDe = null; canetaNoItem = false },
                                 )
                             }
                         },
@@ -362,6 +378,10 @@ private fun CartaoCamada(
     acoes: AcoesCamadas,
     aoAjustarOpacidade: (Float?) -> Unit,
     aoAbrirMenu: () -> Unit,
+    /** O item Apagar do menu, na tela (null se o menu não está aberto/medido). */
+    itemDoMenu: () -> Rect?,
+    aoPassarNoItem: (Boolean) -> Unit,
+    aoSoltarNoItem: () -> Unit,
     aoArrastar: (FaseArraste, Float) -> Unit,
     modifier: Modifier,
     popups: @Composable () -> Unit,
@@ -369,6 +389,8 @@ private fun CartaoCamada(
     val tokens = LocalTokensVisual.current
     val forma = RoundedCornerShape(tokens.raioBotao)
     val tatil = LocalHapticFeedback.current
+    // Para levar a posição da caneta (local ao cartão) até a tela, onde está o menu.
+    val coordenadas = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val fundo by animateColorAsState(
         when {
             sendoArrastada -> tokens.superficiePainel
@@ -392,6 +414,7 @@ private fun CartaoCamada(
                     onClick { acoes.escolher(c.id); true }
                     onLongClick("Opções da camada") { aoAbrirMenu(); true }
                 }
+                .onGloballyPositioned { coordenadas[0] = it }
                 .pointerInput(c.id) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -419,12 +442,25 @@ private fun CartaoCamada(
                             caneta -> {
                                 tatil.performHapticFeedback(HapticFeedbackType.LongPress)
                                 aoAbrirMenu()
-                                // Engole o resto (até soltar).
+                                // Sem tirar a ponta: levar até o item e soltar nele o aciona.
+                                // Soltar fora dele deixa o menu aberto para tocar.
+                                var noItem = false
                                 while (true) {
                                     val ev = awaitPointerEvent()
                                     ev.changes.forEach { it.consume() }
+                                    val ch = ev.changes.firstOrNull { it.id == down.id }
+                                    if (ch != null) {
+                                        val naTela = coordenadas[0]?.takeIf { it.isAttached }?.localToScreen(ch.position)
+                                        val agora = naTela != null && itemDoMenu()?.contains(naTela) == true
+                                        if (agora != noItem) {
+                                            noItem = agora
+                                            aoPassarNoItem(agora)
+                                            if (agora) tatil.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
                                     if (ev.changes.none { it.pressed }) break
                                 }
+                                if (noItem) aoSoltarNoItem() else aoPassarNoItem(false)
                             }
                             else -> {
                                 tatil.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -648,7 +684,13 @@ private fun IndicadorOpacidade(valor: Float) {
 
 /** O menu da caneta segurando no cartão. Por enquanto só Apagar. */
 @Composable
-private fun PopupMenuCamada(podeApagar: Boolean, aoApagar: () -> Unit, aoFechar: () -> Unit) {
+private fun PopupMenuCamada(
+    podeApagar: Boolean,
+    destacado: Boolean,
+    aoPosicionarItem: (Rect) -> Unit,
+    aoApagar: () -> Unit,
+    aoFechar: () -> Unit,
+) {
     val tokens = LocalTokensVisual.current
     val folga = with(LocalDensity.current) { 8.dp.roundToPx() }
     Popup(
@@ -666,6 +708,8 @@ private fun PopupMenuCamada(podeApagar: Boolean, aoApagar: () -> Unit, aoFechar:
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { aoPosicionarItem(Rect(it.localToScreen(Offset.Zero), it.size.toSize())) }
+                        .background(if (destacado && podeApagar) tokens.perigo.copy(alpha = 0.12f) else Color.Transparent)
                         .clickable(enabled = podeApagar, onClick = aoApagar)
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                 )
