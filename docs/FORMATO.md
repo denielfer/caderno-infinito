@@ -23,7 +23,7 @@ Decisão tomada no começo da fase 1 (dezembro de 2026), antes de existir qualqu
 
 ### Ideia
 
-- Cada **elemento** (traço ou imagem) tem um id estável: *aparelho que criou + contador*.
+- Cada **elemento** (traço, imagem ou link) tem um id estável: *aparelho que criou + contador*.
 - O que nunca muda (pontos, pincel, espessura, altura de desenho) é gravado **uma vez**, no registro `Cria`.
 - O que muda (posição/escala/rotação, cor, apagado) é gravado num registro `Altera` pequeno, sem repetir os pontos.
 - Cada registro tem uma **versão**: relógio de Lamport mais o id do aparelho. Em cada elemento vale o registro de maior versão (*last-writer-wins por elemento*). Aplicar os registros é idempotente e não depende da ordem. Por isso juntar os logs de todos os aparelhos sempre dá o mesmo caderno.
@@ -71,13 +71,14 @@ Um log só cresce: novos registros vão para o fim do segmento atual. Quando ele
 Notação: `var` = varint LEB128 sem sinal. `zz` = varint zigzag (com sinal). `f32` = IEEE-754.
 
 ```
-tipo u8            1 = Cria, 2 = Altera, 3 = Meta, 4 = CriaImagem
+tipo u8            1 = Cria, 2 = Altera, 3 = Meta, 4 = CriaImagem, 5 = CriaLink
 versão             lamport var, aparelho i64
 
 Cria:   id (aparelho i64, n var)  z zz  estilo  props  entradas
 Altera: id (aparelho i64, n var)  props
 Meta:   chave texto  valor texto              (texto = tamanho var + UTF-8)
 CriaImagem: id (aparelho i64, n var)  z zz  anexo texto  página zz  largura f32  altura f32  props
+CriaLink:   id (aparelho i64, n var)  z zz  destino texto  largura f32  altura f32  props
 
 estilo:   pincel u8 (1 caneta, 2 marcador, 3 marca-texto, 4 lápis, 5 lápis sem pressão)  cor i32 (ARGB)
           tamanho f32 (unidades do mundo)  pressão máxima f32 (sensibilidade)
@@ -91,7 +92,14 @@ entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, 
 - **Coordenadas:** 1 unidade do mundo = 1 dp com zoom de 100%. Os pontos ficam nas coordenadas locais do traço. A posição na tela é a transformação de `props` aplicada a eles.
 - **Quantização:** x e y são inteiros em 1/64 de unidade, gravados como diferença do ponto anterior (1 a 2 bytes cada). O tempo é a diferença em ms. A pressão vai de 0 a 1 em 1/65535. Os ângulos são frações de volta em 1/65535. O app quantiza ao criar o traço, então o que relê é exatamente o que gravou. Na prática, cada amostra ocupa uns 8 a 10 bytes.
 - **Imagens e páginas de PDF:** `anexo` é o nome do arquivo em `anexos/`. `página` é -1 para imagem comum ou o índice (a partir de 0) da página do PDF. A imagem ocupa o retângulo local (0, 0)–(largura, altura), em unidades do mundo, e a posição, escala e rotação vêm da transformação de `props`, como nos traços. A `cor` de props não é usada. Uma página de PDF entra com 1 ponto = 96/72 unidade (A4 = 793 × 1123), e as páginas de um PDF ficam uma embaixo da outra, 24 unidades entre elas. A borracha não apaga imagens; para tirar uma, seleciona-se e apaga.
-- **Altura de desenho:** quem tem `z` maior fica por cima, seja traço, marca-texto, imagem ou página de PDF. Cada elemento novo recebe um `z` acima de todos os que já existem, então o que entra depois fica por cima. Empates se resolvem pelo id.
+- **Links:** o cartão ocupa o retângulo local (0, 0)–(largura, altura), com posição, escala e rotação na transformação de `props`, como as imagens. A `cor` de props não é usada. O `destino` é um texto:
+  - `caderno:<id>`: o caderno inteiro (abre onde parou);
+  - `caderno:<id>@<x>,<y>,<escala>`: um lugar dentro do caderno. (x, y) é o centro da tela em unidades do mundo e `escala` é o zoom (1 = 100%). Os números usam ponto decimal;
+  - `pasta:<id>`: uma pasta (abre a gaveta nela);
+  - `web:<url>`: endereço http ou https.
+
+  O cartão não guarda o nome do destino: o app mostra o nome atual da árvore, então renomear o caderno ou a pasta atualiza o cartão. Destino na Lixeira, apagado ou de um tipo que o app não conhece aparece como cartão cinza e não abre. Os ids são os mesmos da árvore (letras, dígitos, `-` e `_`). A borracha não apaga links; como nas imagens, seleciona-se e apaga.
+- **Altura de desenho:** quem tem `z` maior fica por cima, seja traço, marca-texto, imagem, página de PDF ou link. Cada elemento novo recebe um `z` acima de todos os que já existem, então o que entra depois fica por cima. Empates se resolvem pelo id.
 
 ### Árvore de pastas e cadernos (fase 2)
 

@@ -14,6 +14,8 @@ import br.caderno.modelo.Cena
 import br.caderno.modelo.Elemento
 import br.caderno.modelo.IdElemento
 import br.caderno.modelo.Imagem
+import br.caderno.modelo.Link
+import br.caderno.modelo.CartaoLink
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Traco
 import br.caderno.ui.Fundo
@@ -37,6 +39,16 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
 
     /** Chegou bitmap novo de uma imagem (a seleção, desenhada por outra View, também precisa redesenhar). */
     var aoChegarImagem: () -> Unit = {}
+
+    /** O que o cartão de um link mostra (o nome do destino vem da árvore, que muda sem o caderno mudar). */
+    var cartaoDe: (Link) -> CartaoLink = { CartaoLink(CartaoLink.Icone.QUEBRADO, "", "", false) }
+    private val desenhoLink = DesenhoLink()
+
+    /** A árvore mudou (renomear, mover para a Lixeira...): regrava os blocos que têm links. */
+    fun invalidarLinks() {
+        val c = cena ?: return
+        for (el in c.todos) if (el is Link && el.visivel) invalidarArea(el.limitesMundo)
+    }
 
     /** Bitmaps das imagens do caderno aberto; cada sessão tem o seu. */
     private var imagens = CacheImagens(null, {}, {})
@@ -63,8 +75,19 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             setBackgroundColor(v.corPapel)
             tracoFundo.color = v.corPonto
             tracoLinha.color = v.corLinha
+            if (desenhoLink.escuro != v.escuro) {
+                desenhoLink.escuro = v.escuro
+                invalidarLinks()
+            }
             invalidate()
         }
+
+    /** Cor de destaque do estilo visual, usada nos cartões de link. */
+    fun definirAcentoLinks(cor: Int) {
+        if (desenhoLink.acento == cor) return
+        desenhoLink.acento = cor
+        invalidarLinks()
+    }
 
     /** true durante pan/pinça: não regrava blocos por causa do zoom (só no fim do gesto). */
     var navegando = false
@@ -158,13 +181,13 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     fun desenharElemento(canvas: Canvas, el: Elemento, extraMundo: Matrix?) {
         when (el) {
             is Traco -> desenharTraco(canvas, el, extraMundo)
-            is Imagem -> {
+            is Imagem, is Link -> {
                 matrizDe(el)
                 if (extraMundo != null) tmp.postConcat(extraMundo)
                 tmp.postConcat(mundoParaTela)
                 canvas.save()
                 canvas.concat(tmp)
-                imagens.desenhar(canvas, el)
+                if (el is Imagem) imagens.desenhar(canvas, el) else desenhoLink.desenhar(canvas, el as Link, cartaoDe(el))
                 canvas.restore()
             }
         }
@@ -227,7 +250,10 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             }
             val mudouZoom = b.escalaGravada > 0f &&
                 (viewport.escala / b.escalaGravada > 1.6f || b.escalaGravada / viewport.escala > 1.6f)
-            if (b.sujo || (mudouZoom && !navegando)) gravar(b, area, c)
+            // O sistema solta a lista de um RenderNode que ficou um quadro sem ser desenhado (bloco
+            // que saiu da tela): ao voltar, ele precisa ser gravado de novo.
+            val perdeuLista = !b.vazio && !b.node.hasDisplayList()
+            if (b.sujo || perdeuLista || (mudouZoom && !navegando)) gravar(b, area, c)
             if (b.vazio) continue
             canvas.drawRenderNode(b.node)
             desenhados++
@@ -277,6 +303,14 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 canvas.save()
                 canvas.concat(tmp)
                 imagens.desenhar(canvas, el)
+                canvas.restore()
+                return
+            }
+            is Link -> {
+                matrizDe(el)
+                canvas.save()
+                canvas.concat(tmp)
+                desenhoLink.desenhar(canvas, el, cartaoDe(el))
                 canvas.restore()
                 return
             }

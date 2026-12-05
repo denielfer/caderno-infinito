@@ -31,6 +31,22 @@ object Posicionamento {
         return Lugar(l, a, Afim.translacao(visivel.centroX - l / 2f, visivel.centroY - a / 2f))
     }
 
+    /** Tamanho de um cartão de link novo, na tela (dp). */
+    const val LINK_LARGURA = 300f
+    const val LINK_ALTURA = 64f
+
+    /**
+     * Cartão de link no centro de [visivel], com [LINK_LARGURA] x [LINK_ALTURA] na tela no [zoom]
+     * atual (1 = 100%), reduzido se passar de [FRACAO_TELA] da área visível.
+     */
+    fun link(visivel: Retangulo, zoom: Float): Lugar {
+        var l = LINK_LARGURA / zoom
+        var a = LINK_ALTURA / zoom
+        val f = minOf(1f, visivel.largura * FRACAO_TELA / l, visivel.altura * FRACAO_TELA / a)
+        l *= f; a *= f
+        return Lugar(l, a, Afim.translacao(visivel.centroX - l / 2f, visivel.centroY - a / 2f))
+    }
+
     /**
      * Páginas de PDF ([tamanhosPt] em pontos: largura, altura), uma embaixo da outra, cada uma
      * centrada em [centroX], a primeira começando em [topo].

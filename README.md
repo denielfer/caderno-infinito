@@ -29,8 +29,8 @@ O botão ☰ na barra, ou um dedo puxado da borda esquerda da tela, abre a gavet
 | Espessura | Três atalhos por pincel. Tocar no atalho já escolhido abre o deslizador, e na caneta e no lápis também a sensibilidade. |
 | Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. **Sub-cores:** parar 0,5 s numa cor do anel (com a ponta pairando ou o dedo encostado) escurece o resto e mostra 7 tons dela num arco, do mais claro ao mais escuro, com um ✕ embaixo. O tom escolhido substitui aquela cor no anel. Pelo toque: toque no tom, ou arraste o dedo até ele e solte; o ✕ (ou tocar fora) volta ao anel. |
 | Borracha | Tocar de novo abre a escolha entre **parcial** (o padrão) e **traço inteiro**, e o tamanho. O tamanho é na tela, então não muda com o zoom. Com **Tamanho pela pressão** ligado, o tamanho escolhido é o máximo, alcançado com a mesma pressão que dá a espessura máxima da caneta (Sensível/Normal/Firme); encostando de leve, a borracha fica com 1/4 dele. Pairando, o círculo mostra o tamanho máximo. |
-| Selecionar | Circule com a caneta: entra o traço ou a imagem que tiver pelo menos metade dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor** (a cor só muda os traços). Com a seleção aberta, o dedo também arrasta a caixa e as alças e toca no menu. Tocar fora encerra e volta para a caneta. |
-| Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto) ou se entra **aqui**, no caderno aberto. As páginas ficam uma embaixo da outra e dá para escrever por cima delas. |
+| Selecionar | Circule com a caneta: entra o traço, a imagem ou o link que tiver pelo menos metade dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor** (a cor só muda os traços). Com a seleção aberta, o dedo também arrasta a caixa e as alças e toca no menu. Tocar fora encerra e volta para a caneta. |
+| Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app), e **Link…** (veja Links, abaixo). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto) ou se entra **aqui**, no caderno aberto. As páginas ficam uma embaixo da outra e dá para escrever por cima delas. |
 | Desfazer / Refazer | Botões na barra. O histórico vale enquanto o app está aberto. |
 | ⋮ | Fundo do caderno (liso, o padrão; pontos, linhas ou quadriculado), Centralizar, **Limpar caderno…** (apaga todos os traços e imagens depois de confirmar; o Desfazer traz de volta), Ajustes. |
 
@@ -39,6 +39,18 @@ O botão ☰ na barra, ou um dedo puxado da borda esquerda da tela, abre a gavet
 - Tudo é desenhado na ordem em que entrou: **o que vem depois fica por cima**, seja traço, marca-texto, imagem ou PDF. Para escrever sobre uma imagem, basta escrever depois de inseri-la.
 - A borracha não apaga imagens. Para tirar uma, selecione e use **Apagar**.
 - Fotos grandes e PDFs carregam em dois níveis: uma versão leve da imagem inteira e, ao parar o zoom, só a parte visível na resolução da tela. Por isso o PDF fica nítido em qualquer zoom.
+
+**Links:**
+- **Inserir → Link…** mostra a árvore de pastas e cadernos e, no topo, **Endereço da web…**. O cartão entra no meio da tela, já selecionado.
+- Destinos:
+  - **Caderno inteiro:** abre onde o caderno parou.
+  - **Lugar dentro de um caderno:** depois de escolher o caderno, escolha **Um lugar dentro dele…**. Aparece uma faixa embaixo; vá até o lugar (pode trocar de caderno pela gaveta) e toque em **Ligar aqui**. O app volta para onde você estava e põe o cartão lá. O link abre naquele ponto, com aquele zoom.
+  - **Pasta:** abre a gaveta com a pasta aberta.
+  - **Endereço da web:** abre no navegador. Se a área de transferência tiver um endereço, ele já vem preenchido.
+- **Tocar com o dedo** no cartão abre o link. A caneta escreve por cima dele normalmente.
+- O **Voltar** do Android volta ao caderno e ao lugar de onde o link foi seguido, um passo por vez.
+- O cartão mostra o nome atual do destino; renomear o caderno ou a pasta atualiza o cartão. Se o destino for para a Lixeira ou for apagado, o cartão fica cinza e não abre.
+- Como as imagens: segurar o dedo 0,5 s seleciona o cartão (mover, redimensionar, girar, apagar, duplicar), a borracha não apaga e o que vier depois fica por cima. Uma imagem por cima tapa o link; traços por cima não.
 
 **Botões da caneta:**
 - **Clique** (menos de 0,35 s) troca o pincel entre Caneta, Marca-texto e Lápis: o de cima vai para o seguinte e o de baixo volta para o anterior. Cada um volta na variante usada por último (ex.: Caneta como marcador).
@@ -77,7 +89,8 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `Editor`: edições e desfazer.
   - `Borracha` e `Laco`.
   - `Selecao`: as alças.
-  - `Posicionamento`: onde e com que tamanho entram imagens e páginas de PDF.
+  - `Posicionamento`: onde e com que tamanho entram imagens, páginas de PDF e cartões de link.
+  - `Destino`: o texto do destino de um link e `CartaoLink`, o que o cartão mostra.
   - `Arvore`: pastas e cadernos (mãe efetiva, ciclos, Lixeira) e `EdicaoArvore`, que gera as mudanças.
 - `dados/`: o formato em disco, também testado na JVM.
   - `Codec`: um registro em bytes.
@@ -90,12 +103,14 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
   - `CamadaTracos`: desenho por blocos com `RenderNode` e culling.
   - `Tinta`: conversão para o Jetpack Ink.
+  - `DesenhoLink`: o cartão de um link.
   - `NivelImagem` (testado na JVM): que resolução carregar de cada imagem. `CacheImagens`: carrega em segundo plano (`BitmapRegionDecoder` e `PdfRenderer`) e descarta o que está longe.
 - `ui/`:
   - Barra em Compose, nas 3 posições (`BarraFerramentas`), e diálogo de ajustes.
   - Anel e roda de cores (`AnelDeCoresView`, com a geometria em `GeometriaAnel`).
   - `EstadoApp`: ferramentas e preferências.
   - Gaveta da árvore em Compose (`GavetaArvore`) e datas (`Datas`).
+  - `HistoricoVisitas` (testado na JVM): para onde o Voltar leva depois de seguir links. `FaixaEscolherLugar`: a faixa do Ligar aqui. `DialogosLink`: os diálogos do Inserir → Link….
 - O canvas é uma View comum direto na janela, sem `AndroidView` do Compose, para a caneta chegar sem atraso. O traço em andamento é desenhado em front-buffer pelo `InProgressStrokesView`.
 
 ## Compilar e testar

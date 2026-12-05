@@ -653,3 +653,48 @@ fun IconeCanetaStylus(modifier: Modifier = Modifier.size(20.dp)) {
         drawLine(cor, Offset(12.5f * u, 7f * u), Offset(17f * u, 11.5f * u), 1.5f * u, StrokeCap.Round)
     }
 }
+
+@Composable
+fun IconeLink(modifier: Modifier = Modifier.size(20.dp)) {
+    val cor = LocalContentColor.current
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        // Dois elos (pílulas) encaixados, inclinados.
+        rotate(-45f) {
+            val s = Stroke(1.8f * u)
+            drawRoundRect(cor, Offset(2.5f * u, 8.5f * u), Size(11f * u, 7f * u), CornerRadius(3.5f * u, 3.5f * u), style = s)
+            drawRoundRect(cor, Offset(10.5f * u, 8.5f * u), Size(11f * u, 7f * u), CornerRadius(3.5f * u, 3.5f * u), style = s)
+        }
+    }
+}
+
+@Composable
+fun IconeWeb(modifier: Modifier = Modifier.size(20.dp)) {
+    val cor = LocalContentColor.current
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        val s = Stroke(1.7f * u)
+        drawCircle(cor, 9f * u, Offset(12f * u, 12f * u), style = s)
+        drawOval(cor, Offset(8f * u, 3f * u), Size(8f * u, 18f * u), style = s)
+        drawLine(cor, Offset(3.5f * u, 9f * u), Offset(20.5f * u, 9f * u), 1.5f * u, StrokeCap.Round)
+        drawLine(cor, Offset(3.5f * u, 15f * u), Offset(20.5f * u, 15f * u), 1.5f * u, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconeLugar(modifier: Modifier = Modifier.size(20.dp)) {
+    val cor = LocalContentColor.current
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        val alfinete = Path().apply {
+            moveTo(12f * u, 21.5f * u)
+            cubicTo(7f * u, 16f * u, 5f * u, 12.5f * u, 5f * u, 9.5f * u)
+            cubicTo(5f * u, 5.4f * u, 8.2f * u, 2.5f * u, 12f * u, 2.5f * u)
+            cubicTo(15.8f * u, 2.5f * u, 19f * u, 5.4f * u, 19f * u, 9.5f * u)
+            cubicTo(19f * u, 12.5f * u, 17f * u, 16f * u, 12f * u, 21.5f * u)
+            close()
+        }
+        drawPath(alfinete, cor, style = Stroke(1.8f * u, join = StrokeJoin.Round))
+        drawCircle(cor, 2.6f * u, Offset(12f * u, 9.5f * u), style = Stroke(1.7f * u))
+    }
+}
