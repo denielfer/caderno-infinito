@@ -1,0 +1,260 @@
+package br.caderno.tela
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RenderNode
+import android.view.View
+import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import br.caderno.Viewport
+import br.caderno.modelo.Cena
+import br.caderno.modelo.IdElemento
+import br.caderno.modelo.Retangulo
+import br.caderno.modelo.Traco
+import br.caderno.ui.Fundo
+import kotlin.math.floor
+import kotlin.math.max
+
+/**
+ * Traços terminados, desenhados por blocos (tiles) de [TAM_BLOCO] unidades do mundo.
+ * Cada bloco é uma lista de desenho (RenderNode) gravada uma vez e reaproveitada no pan e no
+ * zoom; só é regravada quando um traço dele muda. Blocos fora da tela não são desenhados
+ * (culling), e o índice espacial diz quais traços entram em cada bloco.
+ */
+@SuppressLint("ViewConstructor")
+class CamadaTracos(context: Context, private val viewport: Viewport) : View(context) {
+    private val renderizador = CanvasStrokeRenderer.create()
+    val tinta = CacheTinta()
+    private var cena: Cena? = null
+
+    private class Bloco(val node: RenderNode) {
+        var sujo = true
+        var escalaGravada = 0f
+        var vazio = false
+    }
+
+    private val blocos = HashMap<Long, Bloco>()
+    private val mundoParaTela = Matrix()
+    private val tmp = Matrix()
+
+    /** Traços escondidos aqui porque a seleção os desenha por cima enquanto são arrastados. */
+    private val ocultos = HashSet<IdElemento>()
+
+    var fundo = Fundo.PONTOS
+        set(v) { field = v; invalidate() }
+
+    /** true durante pan/pinça: não regrava blocos por causa do zoom (só no fim do gesto). */
+    var navegando = false
+        set(v) {
+            field = v
+            if (!v) invalidate()
+        }
+
+    // Diagnóstico
+    var blocosDesenhados = 0; private set
+    var tracosNaTela = 0; private set
+    var msUltimoQuadro = 0f; private set
+
+    private val tracoFundo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCFD4DA.toInt(); strokeWidth = 1f }
+    private val tracoLinha = Paint().apply { color = 0xFFDCE3EA.toInt(); strokeWidth = 1f }
+
+    init {
+        setBackgroundColor(Color.WHITE)
+    }
+
+    fun definirCena(c: Cena?) {
+        cena = c
+        tinta.limpar()
+        for (b in blocos.values) b.node.discardDisplayList()
+        blocos.clear()
+        invalidate()
+    }
+
+    fun definirMatriz(m: Matrix) {
+        mundoParaTela.set(m)
+        invalidate()
+    }
+
+    /** Marca para regravar os blocos que tocam [r] (no mundo). */
+    fun invalidarArea(r: Retangulo?) {
+        if (r == null || r.vazio) return
+        val tx0 = bloco(r.esq); val tx1 = bloco(r.dir)
+        val ty0 = bloco(r.topo); val ty1 = bloco(r.base)
+        if ((tx1 - tx0 + 1).toLong() * (ty1 - ty0 + 1) > 10_000) {
+            invalidarTudo(); return
+        }
+        for (ty in ty0..ty1) for (tx in tx0..tx1) blocos[chave(tx, ty)]?.sujo = true
+        invalidate()
+    }
+
+    fun invalidarTudo() {
+        for (b in blocos.values) b.sujo = true
+        invalidate()
+    }
+
+    fun ocultar(ids: Collection<IdElemento>) {
+        ocultos += ids
+        invalidarIds(ids)
+    }
+
+    fun mostrar(ids: Collection<IdElemento>) {
+        ocultos -= ids.toSet()
+        invalidarIds(ids)
+    }
+
+    private fun invalidarIds(ids: Collection<IdElemento>) {
+        val c = cena ?: return
+        for (id in ids) c.traco(id)?.let { invalidarArea(it.limitesMundo) }
+    }
+
+    /** Desenha um traço avulso (seleção sendo arrastada) com uma transformação extra no mundo. */
+    fun desenharTraco(canvas: Canvas, t: Traco, extraMundo: Matrix?) {
+        val s = tinta[t] ?: return
+        tmp.reset()
+        val tr = t.props.transformacao
+        tmp.setValues(floatArrayOf(tr.a, tr.c, tr.e, tr.b, tr.d, tr.f, 0f, 0f, 1f))
+        if (extraMundo != null) tmp.postConcat(extraMundo)
+        tmp.postConcat(mundoParaTela)
+        canvas.save()
+        canvas.concat(tmp)
+        renderizador.draw(canvas, s, tmp)
+        canvas.restore()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val inicio = System.nanoTime()
+        desenharFundo(canvas)
+        val c = cena ?: return
+        val visivel = Retangulo(
+            viewport.paraMundoX(0f), viewport.paraMundoY(0f),
+            viewport.paraMundoX(width.toFloat()), viewport.paraMundoY(height.toFloat()),
+        )
+        val tx0 = bloco(visivel.esq); val tx1 = bloco(visivel.dir)
+        val ty0 = bloco(visivel.topo); val ty1 = bloco(visivel.base)
+        var desenhados = 0
+        var tracos = 0
+        val hw = canvas.isHardwareAccelerated
+        canvas.save()
+        canvas.concat(mundoParaTela)
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val area = areaBloco(tx, ty)
+            if (!hw) {
+                // Sem aceleração (não deve acontecer no tablet): desenha direto, sem cache.
+                canvas.save(); canvas.clipRect(area.esq, area.topo, area.dir, area.base)
+                for (t in c.visiveisEm(area)) if (t.id !in ocultos) desenharDireto(canvas, t)
+                canvas.restore()
+                continue
+            }
+            val k = chave(tx, ty)
+            var b = blocos[k]
+            if (b == null) {
+                // Bloco nunca visto: só cria se tiver algum traço.
+                if (c.indice.consultar(area).isEmpty()) continue
+                b = Bloco(RenderNode("bloco").apply {
+                    setPosition(area.esq.toInt(), area.topo.toInt(), area.dir.toInt(), area.base.toInt())
+                    clipToBounds = true
+                })
+                blocos[k] = b
+            }
+            val mudouZoom = b.escalaGravada > 0f &&
+                (viewport.escala / b.escalaGravada > 1.6f || b.escalaGravada / viewport.escala > 1.6f)
+            if (b.sujo || (mudouZoom && !navegando)) gravar(b, area, c)
+            if (b.vazio) continue
+            canvas.drawRenderNode(b.node)
+            desenhados++
+            tracos += c.indice.consultar(area).size
+        }
+        canvas.restore()
+        blocosDesenhados = desenhados
+        tracosNaTela = tracos
+        msUltimoQuadro = (System.nanoTime() - inicio) / 1e6f
+    }
+
+    private fun gravar(b: Bloco, area: Retangulo, c: Cena) {
+        val lista = c.visiveisEm(area).filter { it.id !in ocultos }
+        b.sujo = false
+        b.escalaGravada = viewport.escala
+        b.vazio = lista.isEmpty()
+        if (b.vazio) {
+            b.node.discardDisplayList(); return
+        }
+        val rc = b.node.beginRecording()
+        try {
+            rc.translate(-area.esq, -area.topo)
+            for (t in lista) desenharDireto(rc, t)
+        } finally {
+            b.node.endRecording()
+        }
+    }
+
+    private fun desenharDireto(canvas: Canvas, t: Traco) {
+        val s = tinta[t] ?: return
+        val tr = t.props.transformacao
+        if (tr.identidade) {
+            renderizador.draw(canvas, s, mundoParaTela)
+            return
+        }
+        tmp.setValues(floatArrayOf(tr.a, tr.c, tr.e, tr.b, tr.d, tr.f, 0f, 0f, 1f))
+        canvas.save()
+        canvas.concat(tmp)
+        tmp.postConcat(mundoParaTela)
+        renderizador.draw(canvas, s, tmp)
+        canvas.restore()
+    }
+
+    private fun desenharFundo(canvas: Canvas) {
+        if (fundo == Fundo.LISO) return
+        val passoBase = if (fundo == Fundo.PONTOS) 40f else 32f
+        val minimoTela = if (fundo == Fundo.PONTOS) 24f else 14f
+        var passo = passoBase
+        while (passo * viewport.escala < minimoTela) passo *= 2f
+        val x0 = floor(viewport.paraMundoX(0f) / passo) * passo
+        val y0 = floor(viewport.paraMundoY(0f) / passo) * passo
+        val x1 = viewport.paraMundoX(width.toFloat())
+        val y1 = viewport.paraMundoY(height.toFloat())
+        when (fundo) {
+            Fundo.PONTOS -> {
+                val r = max(1.5f, 1f * resources.displayMetrics.density)
+                var y = y0
+                while (y <= y1) {
+                    var x = x0
+                    while (x <= x1) {
+                        canvas.drawCircle(viewport.paraTelaX(x), viewport.paraTelaY(y), r, tracoFundo)
+                        x += passo
+                    }
+                    y += passo
+                }
+            }
+            Fundo.LINHAS, Fundo.QUADRICULADO -> {
+                tracoLinha.strokeWidth = max(1f, resources.displayMetrics.density * 0.75f)
+                var y = y0
+                while (y <= y1) {
+                    val sy = viewport.paraTelaY(y)
+                    canvas.drawLine(0f, sy, width.toFloat(), sy, tracoLinha)
+                    y += passo
+                }
+                if (fundo == Fundo.QUADRICULADO) {
+                    var x = x0
+                    while (x <= x1) {
+                        val sx = viewport.paraTelaX(x)
+                        canvas.drawLine(sx, 0f, sx, height.toFloat(), tracoLinha)
+                        x += passo
+                    }
+                }
+            }
+            Fundo.LISO -> Unit
+        }
+    }
+
+    private fun bloco(v: Float) = floor(v / TAM_BLOCO).toDouble().coerceIn(-1e8, 1e8).toInt()
+    private fun chave(tx: Int, ty: Int) = (tx.toLong() shl 32) or (ty.toLong() and 0xffffffffL)
+    private fun areaBloco(tx: Int, ty: Int) =
+        Retangulo(tx * TAM_BLOCO, ty * TAM_BLOCO, (tx + 1) * TAM_BLOCO, (ty + 1) * TAM_BLOCO)
+
+    companion object {
+        const val TAM_BLOCO = 1024f
+    }
+}
