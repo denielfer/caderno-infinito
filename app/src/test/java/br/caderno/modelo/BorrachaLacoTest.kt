@@ -18,6 +18,15 @@ class BorrachaLacoTest {
     }
 
     @Test
+    fun diametroPelaPressao() {
+        assertEquals(10f, Borracha.diametroPelaPressao(40f, 0f), 1e-4f)
+        assertEquals(25f, Borracha.diametroPelaPressao(40f, 0.3f), 1e-4f)
+        assertEquals(40f, Borracha.diametroPelaPressao(40f, Borracha.PRESSAO_CHEIA), 1e-4f)
+        assertEquals(40f, Borracha.diametroPelaPressao(40f, 1f), 1e-4f) // nunca passa do escolhido
+        assertEquals(40f, Borracha.diametroPelaPressao(40f, Float.NaN), 1e-4f)
+    }
+
+    @Test
     fun tracoInteiroSoQuandoEncosta() {
         val (c, ids) = cenaCom(Aux.linha(0f, 100f) to Afim.IDENTIDADE, Aux.linha(0f, 100f, y = 50f) to Afim.IDENTIDADE)
         assertEquals(listOf(ids[0]), Borracha.atingidos(c, 50f, 3f, 2.5f)) // meia largura 1 + raio 2,5 alcança y=3

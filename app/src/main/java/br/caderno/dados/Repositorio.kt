@@ -97,20 +97,26 @@ object ArquivoLog {
  * Nenhum arquivo tem dois escritores, então qualquer sincronização de arquivos funciona sem
  * conflito; a mescla é feita pela [Cena] ao carregar.
  */
-class Repositorio(val pasta: File, val disp: Long, private val tamanhoSegmento: Long = 8L * 1024 * 1024) {
+class Repositorio(
+    val pasta: File,
+    val disp: Long,
+    private val tamanhoSegmento: Long = 8L * 1024 * 1024,
+    /** Nome do manifesto: "caderno.json" num caderno, "arvore.json" na árvore. */
+    private val manifesto: String = "caderno.json",
+) {
     private val pastaRegistros = File(pasta, "registros")
     private val prefixo = "%016x-".format(disp)
     private var segmentoAtual: File? = null
 
     data class Carga(val registros: List<Registro>, val meusRegistros: Int, val meusBytes: Long)
 
-    fun garantirCriado(idCaderno: String) {
+    fun garantirCriado(id: String) {
         pastaRegistros.mkdirs()
-        val manifesto = File(pasta, "caderno.json")
-        if (!manifesto.exists()) {
-            val tmp = File(pasta, "caderno.json.tmp")
-            tmp.writeText("{\n  \"formato\": 1,\n  \"id\": \"$idCaderno\"\n}\n")
-            if (!tmp.renameTo(manifesto)) throw IOException("não consegui criar ${manifesto.name}")
+        val arquivo = File(pasta, manifesto)
+        if (!arquivo.exists()) {
+            val tmp = File(pasta, "$manifesto.tmp")
+            tmp.writeText("{\n  \"formato\": 1,\n  \"id\": \"$id\"\n}\n")
+            if (!tmp.renameTo(arquivo)) throw IOException("não consegui criar ${arquivo.name}")
         }
     }
 

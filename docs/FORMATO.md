@@ -46,7 +46,7 @@ cadernos/
       <aparelho em 16 hex>-<segmento>.log   ex.: 9f3c0a11d2e4b5f6-000001.log
 ```
 
-- As pastas têm o **nome do uuid**, não do título. Título, pasta-mãe na árvore (fase 2) e fundo são valores `Meta` dentro dos logs. Assim, renomear e mover não mexem em arquivo nenhum, e links por uuid (fase 4) nunca quebram.
+- As pastas têm o **nome do uuid**, não do título. O fundo é um valor `Meta` dentro dos logs do caderno, e o título e a pasta-mãe ficam na árvore (abaixo). Assim, renomear e mover não mexem em arquivo nenhum, e links por uuid (fase 4) nunca quebram.
 - Imagens e PDFs (fase 3) vão em `anexos/<sha-256>.<ext>`. São imutáveis e endereçados pelo conteúdo: dois aparelhos que importam o mesmo arquivo geram o mesmo nome.
 - No tablet, os cadernos ficam na **pasta privada do app** (`filesDir/cadernos`): é rápida, não precisa de permissão especial e o FUSE do armazenamento compartilhado não deixa lento.
 
@@ -90,6 +90,39 @@ entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, 
 - **Coordenadas:** 1 unidade do mundo = 1 dp com zoom de 100%. Os pontos ficam nas coordenadas locais do traço. A posição na tela é a transformação de `props` aplicada a eles.
 - **Quantização:** x e y são inteiros em 1/64 de unidade, gravados como diferença do ponto anterior (1 a 2 bytes cada). O tempo é a diferença em ms. A pressão vai de 0 a 1 em 1/65535. Os ângulos são frações de volta em 1/65535. O app quantiza ao criar o traço, então o que relê é exatamente o que gravou. Na prática, cada amostra ocupa uns 8 a 10 bytes.
 - **Altura de desenho:** o marca-texto fica sempre por baixo. Entre os demais, quem tem `z` maior fica por cima. Empates se resolvem pelo id.
+
+### Árvore de pastas e cadernos (fase 2)
+
+A árvore usa **o mesmo formato de log** dos cadernos, numa pasta à parte, só com registros `Meta`:
+
+```
+arvore/
+  arvore.json                             {"formato": 1, "id": "arvore"}
+  registros/
+    <aparelho em 16 hex>-<segmento>.log
+```
+
+Cada propriedade de cada nó é uma chave própria, `no.<id>.<campo>`:
+
+| Campo | Valor |
+|---|---|
+| `tipo` | `pasta` ou `caderno`. Sem ele, o nó não aparece. |
+| `nome` | Título. Vazio vira "Sem título". |
+| `mae` | Id da pasta-mãe; vazio = raiz. |
+| `lixeira` | Momento em que foi para a Lixeira (ms desde 1970); vazio = fora dela. |
+| `apagado` | `1` = apagado de vez (*tombstone*, nunca volta). |
+
+O id de um caderno é o uuid da pasta dele em `cadernos/`. Como cada campo é um registrador LWW independente, renomear num aparelho e mover no outro mantém as duas mudanças.
+
+A posição efetiva de cada nó é calculada ao ler, para a árvore nunca ficar inválida depois de mesclar logs de aparelhos diferentes:
+
+- `mae` que não existe, foi apagada de vez ou não é pasta → o nó fica na **raiz**.
+- **Ciclo** (um aparelho pôs A dentro de B e o outro, B dentro de A): o nó de menor id do ciclo vai para a raiz.
+- Um nó está na Lixeira se ele **ou qualquer pasta acima dele** tem `lixeira`. A Lixeira lista só o de cima; o resto vai junto.
+- Restaurar limpa `lixeira`. Se a pasta-mãe não estiver mais ativa, o nó volta na raiz.
+- Apagar de vez marca `apagado` no nó e em tudo abaixo dele, e o app apaga as pastas dos cadernos em `cadernos/`.
+
+Ordem na tela: pastas antes, depois por nome (pt-BR, sem diferenciar maiúsculas e acentos). Pastas de caderno que existem no disco sem nó na árvore são adotadas na raiz ao abrir o app.
 
 ### Desempenho em memória
 

@@ -27,7 +27,9 @@ import kotlin.math.max
 @SuppressLint("ViewConstructor")
 class CamadaTracos(context: Context, private val viewport: Viewport) : View(context) {
     private val renderizador = CanvasStrokeRenderer.create()
-    val tinta = CacheTinta()
+    /** As malhas do Ink do caderno aberto; cada sessão tem a sua (os ids se repetem entre cadernos). */
+    var tinta = CacheTinta()
+        private set
     private var cena: Cena? = null
 
     private class Bloco(val node: RenderNode) {
@@ -65,9 +67,11 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         setBackgroundColor(Color.WHITE)
     }
 
-    fun definirCena(c: Cena?) {
+    /** Troca o caderno desenhado; [novaTinta] vem já com as malhas preparadas no carregamento. */
+    fun definirCena(c: Cena?, novaTinta: CacheTinta = CacheTinta()) {
         cena = c
-        tinta.limpar()
+        tinta = novaTinta
+        ocultos.clear()
         for (b in blocos.values) b.node.discardDisplayList()
         blocos.clear()
         invalidate()

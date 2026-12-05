@@ -8,9 +8,18 @@ App Android de anotações à mão com caneta, em Kotlin + Jetpack Ink. Alvo: Xi
 
 O formato dos arquivos e a sincronização com o PC estão em [docs/FORMATO.md](docs/FORMATO.md).
 
-## Fase 1: canvas infinito
+## Cadernos e pastas
 
-Por enquanto há um caderno só (a árvore de arquivos é a fase 2). Ele é salvo traço a traço e reaberto onde parou.
+O botão ☰ na barra, ou um dedo puxado da borda esquerda da tela, abre a gaveta com a árvore de pastas e cadernos. Cada caderno é salvo traço a traço e reaberto onde parou (cada um guarda a própria posição e zoom).
+
+- **+ Caderno** cria "Sem título" com a data e já abre. **+ Pasta** pede o nome.
+- Pastas vêm antes, depois os cadernos, por nome. Cada caderno mostra a data da última edição.
+- **Mover:** segure e arraste até uma pasta (ou até o título "Cadernos", para a raiz), ou use ⋮ → **Mover para…**.
+- ⋮ também tem **Renomear**, **Mover para a Lixeira** e, nas pastas, **Novo caderno aqui** e **Nova pasta aqui**.
+- **Lixeira:** uma pasta vai com tudo o que tem dentro. Dá para **Restaurar** (volta para a pasta de origem, ou para a raiz se ela não existir mais), **Apagar de vez** um item ou **Esvaziar** tudo. Se o caderno aberto for para a Lixeira, abre o editado mais recentemente (ou um novo).
+- O botão Voltar fecha a Lixeira e depois a gaveta.
+
+## Canvas infinito
 
 ### Ferramentas
 
@@ -19,14 +28,15 @@ Por enquanto há um caderno só (a árvore de arquivos é a fase 2). Ele é salv
 | Caneta, Marcador, Marca-texto, Lápis | **Caneta:** pressão na espessura (Sensível/Normal/Firme). **Marcador:** espessura fixa. **Marca-texto:** translúcido e sempre por baixo da tinta. **Lápis:** fino, com a pressão na opacidade. |
 | Espessura | Três atalhos por pincel. Tocar no atalho já escolhido abre o deslizador, e na caneta e no lápis também a sensibilidade. |
 | Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. **Sub-cores:** parar 0,5 s numa cor do anel (com a ponta pairando ou o dedo encostado) escurece o resto e mostra 7 tons dela num arco, do mais claro ao mais escuro, com um ✕ embaixo. O tom escolhido substitui aquela cor no anel. Pelo toque: toque no tom, ou arraste o dedo até ele e solte; o ✕ (ou tocar fora) volta ao anel. |
-| Borracha | Tocar de novo abre a escolha entre **traço inteiro** e **parcial**, e o tamanho. O tamanho é na tela, então não muda com o zoom. |
+| Borracha | Tocar de novo abre a escolha entre **parcial** (o padrão) e **traço inteiro**, e o tamanho. O tamanho é na tela, então não muda com o zoom. Com **Tamanho pela pressão** ligado, o tamanho escolhido é o máximo, alcançado apertando forte; encostando de leve, a borracha fica com 1/4 dele. |
 | Selecionar | Circule traços com a caneta: entra quem tem pelo menos metade do traço dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção) e a alça ↻ para girar. O menu tem **Apagar**, **Duplicar** e **Cor**. Tocar fora encerra e volta para a caneta. |
 | Desfazer / Refazer | Botões na barra. O histórico vale enquanto o app está aberto. |
-| ⋮ | Fundo do caderno (pontos, linhas, quadriculado, liso), Centralizar, Ajustes. |
+| ⋮ | Fundo do caderno (pontos, linhas, quadriculado, liso), Centralizar, **Limpar caderno…** (apaga todos os traços depois de confirmar; o Desfazer traz de volta), Ajustes. |
 
 **Botões da caneta:**
-- **De baixo:** liga e desliga a borracha.
-- **De cima:** segurado com a caneta pairando, abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
+- **Clique** (menos de 0,35 s) troca o pincel entre Caneta, Marca-texto e Lápis: o de cima vai para o seguinte e o de baixo volta para o anterior. O Marcador fica de fora do ciclo.
+- **De baixo, segurado:** liga e desliga a borracha.
+- **De cima, segurado** com a caneta pairando: abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
 - **Curto (botão 3):** um clique rápido entra e sai do Selecionar. Segurado, subir ou descer a ponta muda o tamanho da ferramenta atual (pincel ou borracha). Cerca de 40 dp de movimento dobra ou divide o tamanho por 2. Enquanto ele está segurado, a caneta não escreve. Um mini menu parado mostra o deslizador e o valor, e uma bolinha na ponta mostra o tamanho do traço na cor atual.
 - Em **Ajustes** dá para inverter os botões de cima e de baixo.
 
@@ -60,10 +70,12 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `Editor`: edições e desfazer.
   - `Borracha` e `Laco`.
   - `Selecao`: as alças.
+  - `Arvore`: pastas e cadernos (mãe efetiva, ciclos, Lixeira) e `EdicaoArvore`, que gera as mudanças.
 - `dados/`: o formato em disco, também testado na JVM.
   - `Codec`: um registro em bytes.
   - `Repositorio`: logs, segmentos e compactação.
   - `SessaoCaderno`: carrega e grava em segundo plano.
+  - `SessaoArvore`: o mesmo para a árvore.
 - `tela/`: Views do Android.
   - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
   - `CamadaTracos`: desenho por blocos com `RenderNode` e culling.
@@ -72,6 +84,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - Barra em Compose, nas 3 posições (`BarraFerramentas`), e diálogo de ajustes.
   - Anel e roda de cores (`AnelDeCoresView`, com a geometria em `GeometriaAnel`).
   - `EstadoApp`: ferramentas e preferências.
+  - Gaveta da árvore em Compose (`GavetaArvore`) e datas (`Datas`).
 - O canvas é uma View comum direto na janela, sem `AndroidView` do Compose, para a caneta chegar sem atraso. O traço em andamento é desenhado em front-buffer pelo `InProgressStrokesView`.
 
 ## Compilar e testar

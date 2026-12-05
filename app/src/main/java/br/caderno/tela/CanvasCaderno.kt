@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.InputDevice
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -139,14 +140,26 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ sessão
 
-    fun conectar(s: SessaoCaderno) {
+    fun conectar(s: SessaoCaderno, tinta: CacheTinta) {
+        encerrarSelecao(voltarParaCaneta = false)
         sessao = s
         s.editor.aoMudarHistorico = { aoMudarHistorico() }
-        camada.definirCena(s.cena)
+        camada.definirCena(s.cena, tinta)
         estado.fundo = Fundo.doCodigo(s.cena.meta("fundo"))
         camada.fundo = estado.fundo
         aoMudarHistorico()
     }
+
+    /** Solta o caderno aberto (ao trocar de caderno): até o próximo [conectar], a caneta não desenha. */
+    fun desconectar() {
+        encerrarSelecao(voltarParaCaneta = false)
+        sessao = null
+        camada.definirCena(null)
+        aoMudarHistorico()
+    }
+
+    /** Um dedo encostando agora navegaria (não é palma, com a caneta por perto)? */
+    fun dedoNavegaria(agoraMs: Long) = filtro.papel(FiltroDeToque.FERRAMENTA_DEDO, agoraMs) == Papel.NAVEGACAO
 
     /** Repassa à camada o que mudou na cena (chamado pelo editor). */
     fun aoMudarCena(alteracoes: List<Alteracao>) {
@@ -168,6 +181,15 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     fun refazer() {
         encerrarSelecao(voltarParaCaneta = false)
         editor?.refazer()
+    }
+
+    /** Traços visíveis no caderno aberto. */
+    val quantidadeTracos get() = editor?.cena?.quantidadeVisivel ?: 0
+
+    /** Apaga todos os traços do caderno (desfazível). */
+    fun limparTudo() {
+        encerrarSelecao(voltarParaCaneta = false)
+        editor?.limparTudo()
     }
 
     fun definirFundo(f: Fundo) {
@@ -339,6 +361,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 acao = Acao.BORRACHA
                 editor?.abrirGrupo()
                 borrachaX = Float.NaN
+                pressaoBorracha = e.getPressure(i)
                 apagarAte(xMundo(x), yMundo(y))
                 cursorBorracha = Ponto(x, y)
                 sobreposicao.invalidate()
@@ -392,7 +415,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                     }
                 }
                 Acao.BORRACHA -> {
-                    for (h in 0 until e.historySize) apagarAte(xMundo(e.getHistoricalX(i, h)), yMundo(e.getHistoricalY(i, h)))
+                    for (h in 0 until e.historySize) {
+                        pressaoBorracha = e.getHistoricalPressure(i, h)
+                        apagarAte(xMundo(e.getHistoricalX(i, h)), yMundo(e.getHistoricalY(i, h)))
+                    }
+                    pressaoBorracha = e.getPressure(i)
                     apagarAte(xMundo(e.getX(i)), yMundo(e.getY(i)))
                     cursorBorracha = Ponto(e.getX(i), e.getY(i))
                     sobreposicao.invalidate()
@@ -505,7 +532,15 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ borracha
 
-    private fun raioBorrachaMundo() = estado.tamanhoBorracha / 2f * densidade / viewport.escala
+    /** Pressão do ponto da borracha sendo aplicado agora (para o tamanho pela pressão). */
+    private var pressaoBorracha = 1f
+
+    /** Diâmetro da borracha na tela, em dp, já com a pressão se a opção estiver ligada. */
+    private fun diametroBorrachaDp() =
+        if (estado.borrachaPelaPressao) Borracha.diametroPelaPressao(estado.tamanhoBorracha, pressaoBorracha)
+        else estado.tamanhoBorracha
+
+    private fun raioBorrachaMundo() = diametroBorrachaDp() / 2f * densidade / viewport.escala
 
     /** Apaga do último ponto até (x, y), em passos de meio raio, para não pular traços finos. */
     private fun apagarAte(x: Float, y: Float) {
@@ -580,16 +615,60 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private val botaoBorracha get() = if (estado.trocarBotoesCaneta) MotionEvent.BUTTON_STYLUS_SECONDARY else MotionEvent.BUTTON_STYLUS_PRIMARY
     private val botaoCores get() = if (estado.trocarBotoesCaneta) MotionEvent.BUTTON_STYLUS_PRIMARY else MotionEvent.BUTTON_STYLUS_SECONDARY
 
+    // Clique troca o pincel (cores: o seguinte; borracha: o anterior). Segurado: o botão da borracha
+    // liga/desliga a borracha e o das cores abre o anel em volta da ponta.
+    private val gestoBorracha = CliqueOuSegura()
+    private val gestoCores = CliqueOuSegura()
+
+    /** O anel do botão segurado é aberto pela tecla (true) ou pelo buttonState do MotionEvent (false). */
+    private var coresPorTecla = false
+
+    private val avisoBorracha = Runnable {
+        if (gestoBorracha.verificar(SystemClock.uptimeMillis())) alternarBorracha()
+    }
+    private val avisoCores = Runnable {
+        if (gestoCores.verificar(SystemClock.uptimeMillis()) && acao == Acao.NENHUMA) {
+            val x = if (hoverX.isNaN()) width / 2f else hoverX
+            val y = if (hoverY.isNaN()) height / 2f else hoverY
+            // Pela tecla, a cor sob a ponta é escolhida quando o botão for solto.
+            if (coresPorTecla) abrirAnelNaTela(x, y, 0, paraSelecao = false, pelaCaneta = true)
+            else abrirAnelNaTela(x, y, botaoCores, paraSelecao = false)
+        }
+    }
+
+    private fun apertarBotao(g: CliqueOuSegura, aviso: Runnable, quando: Long) {
+        g.apertar(quando)
+        removeCallbacks(aviso)
+        postDelayed(aviso, (quando + g.limiteMs - SystemClock.uptimeMillis()).coerceAtLeast(0L) + 1L)
+    }
+
+    private fun soltarBotaoBorracha(quando: Long) {
+        removeCallbacks(avisoBorracha)
+        when (gestoBorracha.soltar(quando)) {
+            CliqueOuSegura.Resultado.CLIQUE -> trocarPincel(-1)
+            CliqueOuSegura.Resultado.SEGUROU -> alternarBorracha()
+            CliqueOuSegura.Resultado.NADA -> Unit
+        }
+    }
+
+    private fun soltarBotaoDasCores(quando: Long) {
+        removeCallbacks(avisoCores)
+        if (gestoCores.soltar(quando) == CliqueOuSegura.Resultado.CLIQUE) trocarPincel(1)
+    }
+
     private fun verificarBotoes(e: MotionEvent) {
         val tipo = e.getToolType(0)
         if (tipo != MotionEvent.TOOL_TYPE_STYLUS && tipo != MotionEvent.TOOL_TYPE_ERASER) return
         val b = e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)
         ultimosBotoes = e.buttonState
         val apertados = b and botoesAntes.inv()
+        val soltos = botoesAntes and b.inv()
         botoesAntes = b
-        if (apertados == 0) return
-        if (apertados and botaoBorracha != 0) alternarBorracha()
-        if (apertados and botaoCores != 0 && acao == Acao.NENHUMA) abrirAnelNaTela(e.x, e.y, botaoCores, paraSelecao = false)
+        val t = e.eventTime
+        if (apertados and botaoBorracha != 0) apertarBotao(gestoBorracha, avisoBorracha, t)
+        if (apertados and botaoCores != 0) { coresPorTecla = false; apertarBotao(gestoCores, avisoCores, t) }
+        if (soltos and botaoBorracha != 0) soltarBotaoBorracha(t)
+        if (soltos and botaoCores != 0) soltarBotaoDasCores(t)
     }
 
     /**
@@ -607,15 +686,14 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val botao = if (b == BotoesCaneta.Botao.PRIMARIO) MotionEvent.BUTTON_STYLUS_PRIMARY else MotionEvent.BUTTON_STYLUS_SECONDARY
         when {
             ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0 -> {
-                if (botao == botaoBorracha) alternarBorracha()
-                if (botao == botaoCores && acao == Acao.NENHUMA) {
-                    val x = if (hoverX.isNaN()) width / 2f else hoverX
-                    val y = if (hoverY.isNaN()) height / 2f else hoverY
-                    // Modo caneta: a cor sob a ponta é escolhida quando o botão for solto.
-                    abrirAnelNaTela(x, y, 0, paraSelecao = false, pelaCaneta = true)
-                }
+                if (botao == botaoBorracha) apertarBotao(gestoBorracha, avisoBorracha, ev.downTime)
+                if (botao == botaoCores) { coresPorTecla = true; apertarBotao(gestoCores, avisoCores, ev.downTime) }
             }
-            ev.action == KeyEvent.ACTION_UP && botao == botaoCores -> soltarBotaoCores()
+            ev.action == KeyEvent.ACTION_UP && botao == botaoBorracha -> soltarBotaoBorracha(ev.eventTime)
+            ev.action == KeyEvent.ACTION_UP && botao == botaoCores -> {
+                soltarBotaoDasCores(ev.eventTime)
+                soltarBotaoCores()
+            }
         }
         return true
     }
@@ -658,6 +736,15 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         encerrarSelecao(voltarParaCaneta = false)
         estado.ferramenta = Ferramenta.LACO
         cursorBorracha = null
+    }
+
+    /** Clique nos botões da caneta: o pincel seguinte (1) ou anterior (-1) do ciclo. */
+    private fun trocarPincel(passo: Int) {
+        if (acao != Acao.NENHUMA) return
+        encerrarSelecao(voltarParaCaneta = false)
+        estado.escolherPincel(CliqueOuSegura.pincelVizinho(estado.pincel, passo))
+        cursorBorracha = null
+        sobreposicao.invalidate()
     }
 
     private fun alternarBorracha() {
@@ -743,7 +830,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             desenharLaco(canvas)
             selecao?.let { desenharSelecao(canvas, it) }
             cursorBorracha?.let {
-                canvas.drawCircle(it.x, it.y, estado.tamanhoBorracha / 2f * densidade, contorno)
+                canvas.drawCircle(it.x, it.y, diametroBorrachaDp() / 2f * densidade, contorno)
             }
             if (gesto3.apertado) desenharPontaDoTamanho(canvas)
             if (gesto3.ajustando) desenharMenuTamanho(canvas)

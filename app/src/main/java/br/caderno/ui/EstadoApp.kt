@@ -32,10 +32,18 @@ enum class Fundo(val codigo: String, val rotulo: String) {
 
 /** O que a barra pede ao canvas. */
 interface AcoesCanvas {
+    /** Abre a gaveta com a árvore de pastas e cadernos. */
+    fun abrirArvore()
     fun desfazer()
     fun refazer()
     fun centralizar()
     fun definirFundo(fundo: Fundo)
+
+    /** Traços visíveis no caderno aberto (para a confirmação de limpar). */
+    fun quantidadeTracos(): Int
+
+    /** Apaga todos os traços do caderno aberto; o Desfazer traz de volta. */
+    fun limparCaderno()
 
     /** Abre o anel de cores em volta de (x, y), em pixels da janela (o centro do botão Cor). */
     fun abrirAnelDeCores(x: Float, y: Float)
@@ -74,12 +82,16 @@ class EstadoApp(private val prefs: SharedPreferences) {
         private set
 
     var modoBorracha by mutableStateOf(
-        ModoBorracha.entries.firstOrNull { it.name == prefs.getString("modo_borracha", null) } ?: ModoBorracha.INTEIRO,
+        ModoBorracha.entries.firstOrNull { it.name == prefs.getString("modo_borracha", null) } ?: ModoBorracha.PARCIAL,
     )
         private set
 
-    /** Diâmetro da borracha em dp (na tela, não muda com o zoom). */
+    /** Diâmetro da borracha em dp (na tela, não muda com o zoom). Com [borrachaPelaPressao], é o máximo. */
     var tamanhoBorracha by mutableStateOf(prefs.getFloat("tam_borracha", 24f))
+        private set
+
+    /** O tamanho da borracha cresce com a pressão da caneta (ver Borracha.diametroPelaPressao). */
+    var borrachaPelaPressao by mutableStateOf(prefs.getBoolean("borracha_pressao", false))
         private set
 
     /** As 8 cores rápidas do anel. */
@@ -144,6 +156,11 @@ class EstadoApp(private val prefs: SharedPreferences) {
     fun escolherModoBorracha(m: ModoBorracha) {
         modoBorracha = m
         prefs.edit().putString("modo_borracha", m.name).apply()
+    }
+
+    fun escolherBorrachaPelaPressao(v: Boolean) {
+        borrachaPelaPressao = v
+        prefs.edit().putBoolean("borracha_pressao", v).apply()
     }
 
     fun ajustarTamanhoBorracha(dp: Float) {

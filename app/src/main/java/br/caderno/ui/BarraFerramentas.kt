@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -37,6 +39,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -149,6 +154,8 @@ fun BarraFerramentas(
 /** Os botões, na ordem da barra; servem tanto dentro de Row quanto de Column. */
 @Composable
 private fun Itens(estado: EstadoApp, acoes: AcoesCanvas, vertical: Boolean, abrirAjustes: () -> Unit) {
+    BotaoBarra(aoTocar = acoes::abrirArvore, descricao = "Cadernos") { IconeMenu() }
+    Separador(vertical)
     for (p in TipoPincel.entries) {
         BotaoBarra(
             aoTocar = { estado.escolherPincel(p) },
@@ -334,8 +341,20 @@ private fun PainelBorracha(estado: EstadoApp) {
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text("Tamanho", style = MaterialTheme.typography.labelLarge)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(value = estado.borrachaPelaPressao, role = Role.Switch, onValueChange = estado::escolherBorrachaPelaPressao),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Tamanho pela pressão", Modifier.weight(1f))
+            Switch(checked = estado.borrachaPelaPressao, onCheckedChange = null)
+        }
+        Text(
+            if (estado.borrachaPelaPressao) "Tamanho máximo (apertando forte)" else "Tamanho",
+            style = MaterialTheme.typography.labelLarge,
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Slider(
                 value = estado.tamanhoBorracha,
@@ -360,6 +379,8 @@ private fun PainelBorracha(estado: EstadoApp) {
 @Composable
 private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> Unit) {
     var aberto by remember { mutableStateOf(false) }
+    // Quantos traços apagar; null = confirmação fechada.
+    var confirmarLimpar by remember { mutableStateOf<Int?>(null) }
     Box {
         BotaoBarra(aoTocar = { aberto = true }, descricao = "Mais opções") { IconePontos(colunas = 1, linhas = 3) }
         DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
@@ -378,8 +399,27 @@ private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> 
             }
             HorizontalDivider()
             DropdownMenuItem(text = { Text("Centralizar") }, onClick = { aberto = false; acoes.centralizar() })
+            val tracos = acoes.quantidadeTracos()
+            DropdownMenuItem(
+                text = { Text("Limpar caderno…") },
+                enabled = tracos > 0,
+                onClick = { aberto = false; confirmarLimpar = tracos },
+            )
             DropdownMenuItem(text = { Text("Ajustes…") }, onClick = { aberto = false; abrirAjustes() })
         }
+    }
+    confirmarLimpar?.let { n ->
+        AlertDialog(
+            onDismissRequest = { confirmarLimpar = null },
+            title = { Text("Limpar caderno?") },
+            text = { Text(if (n == 1) "Apaga o único traço deste caderno. O Desfazer traz de volta." else "Apaga os $n traços deste caderno. O Desfazer traz todos de volta.") },
+            confirmButton = {
+                TextButton(onClick = { confirmarLimpar = null; acoes.limparCaderno() }) {
+                    Text("Limpar", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmarLimpar = null }) { Text("Cancelar") } },
+        )
     }
 }
 
@@ -492,6 +532,18 @@ private fun IconePontos(colunas: Int, linhas: Int, espaco: Dp = 6.dp) {
         val r = 1.6.dp.toPx()
         for (c in 0 until colunas) for (l in 0 until linhas) {
             drawCircle(cor, r, Offset(passo * (c + 0.5f), passo * (l + 0.5f)))
+        }
+    }
+}
+
+/** Três traços: abre a gaveta dos cadernos. */
+@Composable
+private fun IconeMenu() {
+    val cor = LocalContentColor.current
+    Canvas(Modifier.size(24.dp)) {
+        val u = size.minDimension / 24f
+        for (y in floatArrayOf(6f, 12f, 18f)) {
+            drawLine(cor, Offset(4f * u, y * u), Offset(20f * u, y * u), 2.2f * u, StrokeCap.Round)
         }
     }
 }
