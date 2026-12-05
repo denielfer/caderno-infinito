@@ -734,7 +734,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                     sobreposicao.invalidate()
                 }
                 Acao.ENGOLIR -> if (gesto3.apertado) {
-                    // Ponta encostada com o botão 3 segurado: não escreve, só ajusta o tamanho.
+                    // Ponta encostada com o botão do tamanho deslizando segurado: não escreve, só ajusta o tamanho.
                     hoverX = e.getX(i); hoverY = e.getY(i)
                     if (gesto3.mover(e.getY(i))) aplicarTamanho(gesto3.valor)
                     if (estado.ferramenta == Ferramenta.BORRACHA) cursorBorracha = Ponto(hoverX, hoverY)
@@ -950,48 +950,97 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ botões da caneta
 
-    private val botaoBorracha get() = if (estado.trocarBotoesCaneta) MotionEvent.BUTTON_STYLUS_SECONDARY else MotionEvent.BUTTON_STYLUS_PRIMARY
-    private val botaoCores get() = if (estado.trocarBotoesCaneta) MotionEvent.BUTTON_STYLUS_PRIMARY else MotionEvent.BUTTON_STYLUS_SECONDARY
-
-    // Clique troca o pincel (cores: o seguinte; borracha: o anterior). Segurado: o botão da borracha
-    // liga/desliga a borracha e o das cores abre o anel em volta da ponta.
-    private val gestoBorracha = CliqueOuSegura()
-    private val gestoCores = CliqueOuSegura()
-
-    /** O anel do botão segurado é aberto pela tecla (true) ou pelo buttonState do MotionEvent (false). */
-    private var coresPorTecla = false
-
-    private val avisoBorracha = Runnable {
-        if (gestoBorracha.verificar(SystemClock.uptimeMillis())) alternarBorracha()
-    }
-    private val avisoCores = Runnable {
-        if (gestoCores.verificar(SystemClock.uptimeMillis()) && acao == Acao.NENHUMA) {
-            val x = if (hoverX.isNaN()) width / 2f else hoverX
-            val y = if (hoverY.isNaN()) height / 2f else hoverY
-            // Pela tecla, a cor sob a ponta é escolhida quando o botão for solto.
-            if (coresPorTecla) abrirAnelNaTela(x, y, 0, paraSelecao = false, pelaCaneta = true)
-            else abrirAnelNaTela(x, y, botaoCores, paraSelecao = false)
+    /**
+     * Um botão da caneta enquanto apertado. O que clique e segurar fazem vem de
+     * [EstadoApp.atalhosCaneta] (Ajustes); o atalho é lido no aperto e vale até soltar.
+     */
+    private inner class BotaoApertado(val botao: BotoesCaneta.Botao) {
+        val gesto = CliqueOuSegura()
+        var atalho = AtalhosCaneta.PADRAO.getValue(botao)
+        /** Chegou como tecla (true) ou pelo buttonState do MotionEvent (false). */
+        var porTecla = false
+        /** Bit do botão em buttonState (0 se veio como tecla). */
+        var bit = 0
+        /** Este aperto está usando o [gesto3] (segurar = tamanho deslizando). */
+        var deslizando = false
+        var apertadoEm = 0L
+        val aviso = Runnable {
+            if (gesto.verificar(SystemClock.uptimeMillis())) executarSegurar(this)
         }
     }
 
-    private fun apertarBotao(g: CliqueOuSegura, aviso: Runnable, quando: Long) {
-        g.apertar(quando)
-        removeCallbacks(aviso)
-        postDelayed(aviso, (quando + g.limiteMs - SystemClock.uptimeMillis()).coerceAtLeast(0L) + 1L)
+    private val botoesCaneta = BotoesCaneta.Botao.entries.associateWith { BotaoApertado(it) }
+
+    /** Até quando a bolinha do tamanho fica na ponta depois de um "próximo tamanho". */
+    private var mostrarTamanhoAte = 0L
+
+    private fun apertarBotaoCaneta(b: BotaoApertado, quando: Long, porTecla: Boolean, bit: Int) {
+        b.atalho = estado.atalhosCaneta.de(b.botao)
+        b.porTecla = porTecla
+        b.bit = bit
+        b.apertadoEm = quando
+        b.deslizando = false
+        removeCallbacks(b.aviso)
+        if (b.atalho.segurar == AcaoBotao.TAMANHO_DESLIZANDO) {
+            // Clique e segurar decididos pelo gesto3 (segurar sem mexer não faz nada).
+            if (acao != Acao.NENHUMA || gesto3.apertado) { b.gesto.cancelar(); return }
+            b.deslizando = true
+            val (atual, faixa) = tamanhoDaFerramenta()
+            gesto3.apertar(hoverY, atual, faixa)
+            // O mini menu fica parado onde a ponta estava ao apertar.
+            menuX = if (hoverX.isNaN()) width / 2f else hoverX
+            menuY = if (hoverY.isNaN()) height / 2f else hoverY
+            sobreposicao.invalidate()
+            return
+        }
+        b.gesto.apertar(quando)
+        postDelayed(b.aviso, (quando + b.gesto.limiteMs - SystemClock.uptimeMillis()).coerceAtLeast(0L) + 1L)
     }
 
-    private fun soltarBotaoBorracha(quando: Long) {
-        removeCallbacks(avisoBorracha)
-        when (gestoBorracha.soltar(quando)) {
-            CliqueOuSegura.Resultado.CLIQUE -> trocarPincel(-1)
-            CliqueOuSegura.Resultado.SEGUROU -> alternarBorracha()
+    private fun soltarBotaoCaneta(b: BotaoApertado, quando: Long) {
+        removeCallbacks(b.aviso)
+        if (b.deslizando) {
+            b.deslizando = false
+            if (gesto3.soltar(quando - b.apertadoEm) == GestoBotaoTres.Resultado.CLIQUE) executar(b.atalho.clique)
+            sobreposicao.invalidate()
+            return
+        }
+        when (b.gesto.soltar(quando)) {
+            CliqueOuSegura.Resultado.CLIQUE -> executar(b.atalho.clique)
+            // O aviso atrasou: segurou, mas só se percebeu agora. O anel não abre depois de soltar.
+            CliqueOuSegura.Resultado.SEGUROU -> if (b.atalho.segurar != AcaoBotao.CORES) executar(b.atalho.segurar)
             CliqueOuSegura.Resultado.NADA -> Unit
         }
+        // Pela tecla, o anel não vê o botão soltar: avisa para escolher a cor sob a ponta.
+        if (b.porTecla && b.atalho.segurar == AcaoBotao.CORES) soltarBotaoCores()
     }
 
-    private fun soltarBotaoDasCores(quando: Long) {
-        removeCallbacks(avisoCores)
-        if (gestoCores.soltar(quando) == CliqueOuSegura.Resultado.CLIQUE) trocarPincel(1)
+    private fun executarSegurar(b: BotaoApertado) {
+        if (b.atalho.segurar != AcaoBotao.CORES) {
+            executar(b.atalho.segurar)
+            return
+        }
+        if (acao != Acao.NENHUMA) return
+        val x = if (hoverX.isNaN()) width / 2f else hoverX
+        val y = if (hoverY.isNaN()) height / 2f else hoverY
+        // Pela tecla, a cor sob a ponta é escolhida quando o botão for solto.
+        if (b.porTecla) abrirAnelNaTela(x, y, 0, paraSelecao = false, pelaCaneta = true)
+        else abrirAnelNaTela(x, y, b.bit, paraSelecao = false)
+    }
+
+    private fun executar(a: AcaoBotao) {
+        if (acao != Acao.NENHUMA) return
+        when (a) {
+            AcaoBotao.NADA, AcaoBotao.CORES, AcaoBotao.TAMANHO_DESLIZANDO -> Unit
+            AcaoBotao.BORRACHA -> alternarBorracha()
+            AcaoBotao.PROXIMO_PINCEL -> trocarPincel(1)
+            AcaoBotao.PINCEL_ANTERIOR -> trocarPincel(-1)
+            AcaoBotao.PROXIMO_TAMANHO -> proximoTamanho()
+            AcaoBotao.SELECIONAR -> alternarSelecionar()
+            AcaoBotao.DESFAZER -> desfazer()
+            AcaoBotao.REFAZER -> refazer()
+        }
+        sobreposicao.invalidate()
     }
 
     private fun verificarBotoes(e: MotionEvent) {
@@ -1003,10 +1052,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val soltos = botoesAntes and b.inv()
         botoesAntes = b
         val t = e.eventTime
-        if (apertados and botaoBorracha != 0) apertarBotao(gestoBorracha, avisoBorracha, t)
-        if (apertados and botaoCores != 0) { coresPorTecla = false; apertarBotao(gestoCores, avisoCores, t) }
-        if (soltos and botaoBorracha != 0) soltarBotaoBorracha(t)
-        if (soltos and botaoCores != 0) soltarBotaoDasCores(t)
+        for ((bit, botao) in BITS_DOS_BOTOES) {
+            val estadoBotao = botoesCaneta.getValue(botao)
+            if (apertados and bit != 0) apertarBotaoCaneta(estadoBotao, t, porTecla = false, bit = bit)
+            if (soltos and bit != 0) soltarBotaoCaneta(estadoBotao, t)
+        }
     }
 
     /**
@@ -1016,44 +1066,21 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     fun teclaCaneta(ev: KeyEvent): Boolean {
         val nome = ev.device?.name
         ultimaTecla = "${ev.keyCode} (${KeyEvent.keyCodeToString(ev.keyCode)}, ${nome ?: "?"})"
-        val b = BotoesCaneta.botao(ev.keyCode, nome) ?: return false
-        if (b == BotoesCaneta.Botao.TERCEIRO) {
-            teclaBotaoTres(ev)
-            return true
-        }
-        val botao = if (b == BotoesCaneta.Botao.PRIMARIO) MotionEvent.BUTTON_STYLUS_PRIMARY else MotionEvent.BUTTON_STYLUS_SECONDARY
+        val b = botoesCaneta.getValue(BotoesCaneta.botao(ev.keyCode, nome) ?: return false)
         when {
-            ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0 -> {
-                if (botao == botaoBorracha) apertarBotao(gestoBorracha, avisoBorracha, ev.downTime)
-                if (botao == botaoCores) { coresPorTecla = true; apertarBotao(gestoCores, avisoCores, ev.downTime) }
-            }
-            ev.action == KeyEvent.ACTION_UP && botao == botaoBorracha -> soltarBotaoBorracha(ev.eventTime)
-            ev.action == KeyEvent.ACTION_UP && botao == botaoCores -> {
-                soltarBotaoDasCores(ev.eventTime)
-                soltarBotaoCores()
-            }
+            ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0 -> apertarBotaoCaneta(b, ev.downTime, porTecla = true, bit = 0)
+            ev.action == KeyEvent.ACTION_UP -> soltarBotaoCaneta(b, ev.eventTime)
         }
         return true
     }
 
-    /** Botão 3: clique rápido alterna o Selecionar; segurado, subir/descer a ponta muda o tamanho. */
-    private fun teclaBotaoTres(ev: KeyEvent) {
-        when {
-            ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0 -> {
-                if (acao != Acao.NENHUMA) return
-                val (atual, faixa) = tamanhoDaFerramenta()
-                gesto3.apertar(hoverY, atual, faixa)
-                // O mini menu fica parado onde a ponta estava ao apertar.
-                menuX = if (hoverX.isNaN()) width / 2f else hoverX
-                menuY = if (hoverY.isNaN()) height / 2f else hoverY
-                sobreposicao.invalidate()
-            }
-            ev.action == KeyEvent.ACTION_UP -> {
-                val r = gesto3.soltar(ev.eventTime - ev.downTime)
-                if (r == GestoBotaoTres.Resultado.CLIQUE) alternarSelecionar()
-                sobreposicao.invalidate()
-            }
-        }
+    /** Passa ao próximo dos 3 atalhos de tamanho do pincel atual e mostra a bolinha na ponta. */
+    private fun proximoTamanho() {
+        val i = estado.indiceTamanho.getValue(estado.pincel)
+        estado.escolherIndiceTamanho(AtalhosCaneta.proximoIndiceTamanho(i))
+        mostrarTamanhoAte = SystemClock.uptimeMillis() + MOSTRAR_TAMANHO_MS
+        sobreposicao.invalidate()
+        sobreposicao.postInvalidateDelayed(MOSTRAR_TAMANHO_MS + 16L)
     }
 
     /** Tamanho atual da ferramenta e a faixa permitida: a borracha, se ativa; senão o pincel. */
@@ -1270,7 +1297,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 canvas.drawCircle(it.x, it.y, r, borrachaAroExterno)
                 canvas.drawCircle(it.x, it.y, (r - 1.2f * densidade).coerceAtLeast(1f), borrachaAroInterno)
             }
-            if (gesto3.apertado) desenharPontaDoTamanho(canvas)
+            if (gesto3.apertado || agora < mostrarTamanhoAte) desenharPontaDoTamanho(canvas)
             if (gesto3.ajustando) {
                 if (!estavaAjustandoTamanho) {
                     estavaAjustandoTamanho = true
@@ -1292,7 +1319,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         private val aroBola = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * densidade }
 
         /**
-         * Com o botão 3 segurado: na ponta, o tamanho do traço na cor atual (preenchido: largura
+         * Com o botão do tamanho segurado (ou logo após "próximo tamanho"): na ponta, o tamanho do traço na cor atual (preenchido: largura
          * com pressão média; aro: largura máxima). A borracha já tem o próprio círculo.
          */
         private fun desenharPontaDoTamanho(canvas: Canvas) {
@@ -1510,5 +1537,14 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
         /** Distância da alça de girar acima da caixa, em dp. */
         const val DIST_GIRO_DP = 30f
+
+        /** Quanto a bolinha do tamanho fica na ponta depois do atalho "próximo tamanho". */
+        const val MOSTRAR_TAMANHO_MS = 700L
+
+        /** Bit em buttonState de cada botão (o de baixo é o primário, como nas teclas). */
+        private val BITS_DOS_BOTOES = listOf(
+            MotionEvent.BUTTON_STYLUS_PRIMARY to BotoesCaneta.Botao.PRIMARIO,
+            MotionEvent.BUTTON_STYLUS_SECONDARY to BotoesCaneta.Botao.SECUNDARIO,
+        )
     }
 }

@@ -70,6 +70,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import br.caderno.tela.AcaoBotao
+import br.caderno.tela.BotoesCaneta
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -749,66 +755,133 @@ private fun SecaoCaneta(estado: EstadoApp, tokens: TokensVisual) {
             color = tokens.superficieCard,
             border = BorderStroke(tokens.larguraBorda, tokens.borda),
         ) {
-            Column {
-                Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    LinhaInterruptor(
-                        texto = "Inverter os botões",
-                        ligado = estado.trocarBotoesCaneta,
-                        tokens = tokens,
-                    ) { estado.escolherTrocarBotoes(it) }
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                val botoes = listOf(
+                    BotoesCaneta.Botao.PRIMARIO to "Botão de baixo",
+                    BotoesCaneta.Botao.SECUNDARIO to "Botão de cima",
+                    BotoesCaneta.Botao.TERCEIRO to "Botão curto (3)",
+                )
+                botoes.forEachIndexed { i, (botao, nome) ->
+                    if (i > 0) {
+                        HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
+                    }
+                    val atalho = estado.atalhosCaneta.de(botao)
+                    Column(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(nome, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = tokens.textoPrincipal)
+                        LinhaAtalho("Clique", atalho.clique, AcaoBotao.PARA_CLIQUE, tokens) {
+                            estado.escolherAtalho(botao, atalho.copy(clique = it))
+                        }
+                        LinhaAtalho("Segurar", atalho.segurar, AcaoBotao.PARA_SEGURAR, tokens) {
+                            estado.escolherAtalho(botao, atalho.copy(segurar = it))
+                        }
+                    }
                 }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    thickness = tokens.larguraBorda,
-                    color = tokens.borda,
-                )
-
-                val invertido = estado.trocarBotoesCaneta
-                val gestos = listOf(
-                    "Clique rápido" to "Alterna pincel",
-                    "Segurar baixo" to if (invertido) "Anel de cores" else "Borracha",
-                    "Segurar cima" to if (invertido) "Borracha" else "Anel de cores",
-                    "Botão 3" to "Selecionar / tamanho",
-                )
-
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    val formaPilula = RoundedCornerShape(50)
-                    for ((gatilho, acao) in gestos) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                AnimatedVisibility(visible = !estado.atalhosCaneta.ehPadrao) {
+                    Column {
+                        HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(formaPilula)
-                                    .background(tokens.superficiePainel, formaPilula)
-                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            FilledTonalButton(
+                                onClick = { estado.restaurarAtalhosPadrao() },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = tokens.containerAcento,
+                                    contentColor = tokens.acento,
+                                ),
                             ) {
-                                Text(
-                                    text = gatilho,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = tokens.textoPrincipal,
-                                )
-                            }
-                            AnimatedContent(
-                                targetState = acao,
-                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
-                                label = "acaoCaneta_$gatilho",
-                            ) { textoAcao ->
-                                Text(
-                                    text = textoAcao,
-                                    fontSize = 12.sp,
-                                    color = tokens.textoSecundario,
-                                )
+                                Text("Restaurar o padrão", fontSize = 13.sp)
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** "Clique"/"Segurar" e a ação escolhida, que abre a lista de ações ao tocar. */
+@Composable
+private fun LinhaAtalho(
+    gatilho: String,
+    acao: AcaoBotao,
+    opcoes: List<AcaoBotao>,
+    tokens: TokensVisual,
+    aoEscolher: (AcaoBotao) -> Unit,
+) {
+    var aberto by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val formaPilula = RoundedCornerShape(50)
+        Box(
+            modifier = Modifier
+                .clip(formaPilula)
+                .background(tokens.superficiePainel, formaPilula)
+                .padding(horizontal = 9.dp, vertical = 3.dp),
+        ) {
+            Text(gatilho, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = tokens.textoPrincipal)
+        }
+        Spacer(Modifier.weight(1f))
+        Box {
+            val forma = RoundedCornerShape(tokens.raioBotao)
+            Row(
+                modifier = Modifier
+                    .clip(forma)
+                    .background(if (aberto) tokens.containerAcento else tokens.superficiePainel, forma)
+                    .selectable(selected = aberto, role = Role.DropdownList, onClick = { aberto = true })
+                    .heightIn(min = 36.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = acao.rotulo,
+                    fontSize = 13.sp,
+                    color = if (acao == AcaoBotao.NADA) tokens.textoSecundario else tokens.textoPrincipal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario) {
+                    IconeChevron(aberta = aberto)
+                }
+            }
+            DropdownMenu(
+                expanded = aberto,
+                onDismissRequest = { aberto = false },
+                shape = RoundedCornerShape(tokens.raioPainel),
+                containerColor = tokens.superficiePainel,
+                border = BorderStroke(tokens.larguraBorda, tokens.borda),
+                tonalElevation = 0.dp,
+                shadowElevation = tokens.elevacaoFlutuante,
+            ) {
+                for (op in opcoes) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                op.rotulo,
+                                fontSize = 14.sp,
+                                fontWeight = if (op == acao) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (op == acao) tokens.acento else tokens.textoPrincipal,
+                            )
+                        },
+                        trailingIcon = if (op == acao) {
+                            { CompositionLocalProvider(LocalContentColor provides tokens.acento) { IconeCheck() } }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            aberto = false
+                            aoEscolher(op)
+                        },
+                    )
                 }
             }
         }

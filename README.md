@@ -69,12 +69,11 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 - O cartão mostra o nome atual do destino; renomear o caderno ou a pasta atualiza o cartão. Se o destino for para a Lixeira ou for apagado, o cartão fica cinza e não abre.
 - Como as imagens: segurar o dedo 0,5 s seleciona o cartão (mover, redimensionar, girar, apagar, duplicar), a borracha não apaga e o que vier depois fica por cima. Uma imagem por cima tapa o link; traços por cima não.
 
-**Botões da caneta:**
-- **Clique** (menos de 0,35 s) troca o pincel entre Caneta, Marca-texto e Lápis: o de cima vai para o seguinte e o de baixo volta para o anterior. Cada um volta na variante usada por último (ex.: Caneta como marcador).
-- **De baixo, segurado:** liga e desliga a borracha.
-- **De cima, segurado** com a caneta pairando: abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
+**Botões da caneta** (clique = soltar em menos de 0,35 s). O padrão:
+- **De baixo:** clique liga e desliga a borracha; segurado, passa ao próximo pincel (Caneta → Marca-texto → Lápis → Caneta), cada um na variante usada por último (ex.: Caneta como marcador).
+- **De cima:** clique passa ao próximo dos 3 tamanhos da ponta do pincel atual (uma bolinha na ponta mostra o novo tamanho); segurado com a caneta pairando, abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
 - **Curto (botão 3):** um clique rápido entra e sai do Selecionar. Segurado, subir ou descer a ponta muda o tamanho da ferramenta atual (pincel ou borracha). Cerca de 40 dp de movimento dobra ou divide o tamanho por 2. Enquanto ele está segurado, a caneta não escreve. Um mini menu parado mostra o deslizador e o valor, e uma bolinha na ponta mostra o tamanho do traço na cor atual.
-- Em **Ajustes** dá para inverter os botões de cima e de baixo.
+- Em **Ajustes > Caneta** dá para escolher o que cada botão faz no clique e segurando: nada, borracha, próximo pincel, pincel anterior, próximo tamanho, Selecionar, desfazer ou refazer; segurando, também o anel de cores e o tamanho subindo/descendo a ponta. **Restaurar o padrão** volta ao de cima.
 
 **Xiaomi Focus Pen no HyperOS:** os botões chegam como teclado Bluetooth ("Xiaomi Focus Pen Keyboard"): o de cima manda Page Up, o de baixo Page Down e o curto F19 (laser, que o sistema sempre consome). O HyperOS segura a tecla até 0,38 s e, se o botão continuar apertado, dispara os atalhos dele (Page Up = print parcial, Page Down = nota rápida) em vez de entregar ao app. Não há ajuste na interface para desligar isso; os atalhos só param com o modo de jogo ativo (`gb_boosting=1`). Por isso o app liga o modo de jogo enquanto está na frente e devolve o valor anterior ao sair (`dados/ModoJogo`). Para isso ele precisa de uma permissão que só o adb concede, uma vez por instalação (vale para as atualizações; reinstalar do zero pede de novo):
 
@@ -84,7 +83,7 @@ adb shell pm grant br.caderno android.permission.WRITE_SECURE_SETTINGS
 
 Sem a permissão o app funciona igual, mas segurar os botões vira print parcial e nota rápida; clique rápido chega ao app de qualquer jeito.
 
-**Ajustes:** posição da barra (topo, flutuante arrastável pela alça ⠿, coluna à esquerda ou à direita), inverter os botões da caneta e modo diagnóstico.
+**Ajustes:** posição da barra (topo, flutuante arrastável pela alça ⠿, coluna à esquerda ou à direita), o que cada botão da caneta faz e modo diagnóstico.
 
 **Modo diagnóstico:** mostra na barra:
 - a pressão;
