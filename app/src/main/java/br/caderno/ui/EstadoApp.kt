@@ -1,0 +1,214 @@
+package br.caderno.ui
+
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import br.caderno.Sensibilidade
+import br.caderno.modelo.TipoPincel
+
+enum class Ferramenta { CANETA, BORRACHA, LACO }
+
+enum class ModoBorracha(val rotulo: String) { INTEIRO("Traço inteiro"), PARCIAL("Parcial") }
+
+enum class LayoutBarra(val rotulo: String) {
+    TOPO("Barra no topo"),
+    FLUTUANTE("Barra flutuante"),
+    LATERAL_ESQUERDA("Coluna à esquerda"),
+    LATERAL_DIREITA("Coluna à direita"),
+}
+
+/** Fundo do caderno; [codigo] é o valor gravado no caderno (registro Meta "fundo"). */
+enum class Fundo(val codigo: String, val rotulo: String) {
+    PONTOS("pontos", "Pontos"),
+    LINHAS("linhas", "Linhas"),
+    QUADRICULADO("quadriculado", "Quadriculado"),
+    LISO("liso", "Liso");
+
+    companion object {
+        fun doCodigo(c: String?) = entries.firstOrNull { it.codigo == c } ?: PONTOS
+    }
+}
+
+/** O que a barra pede ao canvas. */
+interface AcoesCanvas {
+    fun desfazer()
+    fun refazer()
+    fun centralizar()
+    fun definirFundo(fundo: Fundo)
+
+    /** Abre o anel de cores em volta de (x, y), em pixels da janela (o centro do botão Cor). */
+    fun abrirAnelDeCores(x: Float, y: Float)
+
+    /** Modo diagnóstico: enche o caderno de traços sintéticos para testar a fluidez. */
+    fun gerarTracosDeTeste(quantidade: Int)
+}
+
+/**
+ * Estado das ferramentas e ajustes, compartilhado entre a barra (Compose) e o canvas (View).
+ * Tudo é estado do Compose (a barra recompõe sozinha) e os ajustes persistem nas preferências.
+ * Só deve ser alterado na thread principal.
+ */
+class EstadoApp(private val prefs: SharedPreferences) {
+    // --- Ferramenta atual ---
+    var ferramenta by mutableStateOf(Ferramenta.CANETA)
+
+    var pincel by mutableStateOf(TipoPincel.doCodigo(prefs.getInt("pincel", TipoPincel.CANETA.codigo)))
+        private set
+
+    /** Cor atual, sempre opaca; o marca-texto aplica a transparência ao criar o traço. */
+    var cor by mutableStateOf(prefs.getInt("cor", 0xFF000000.toInt()))
+        private set
+
+    var sensibilidade by mutableStateOf(
+        Sensibilidade.entries.firstOrNull { it.name == prefs.getString("sensibilidade", null) } ?: Sensibilidade.MEDIA,
+    )
+        private set
+
+    /** Três atalhos de espessura (dp) por pincel, ajustáveis pelo deslizador. */
+    var tamanhos by mutableStateOf(TipoPincel.entries.associateWith { lerTamanhos(it) })
+        private set
+
+    /** Qual dos três atalhos está escolhido, por pincel. */
+    var indiceTamanho by mutableStateOf(TipoPincel.entries.associateWith { prefs.getInt("tam_idx_${it.name}", 1).coerceIn(0, 2) })
+        private set
+
+    var modoBorracha by mutableStateOf(
+        ModoBorracha.entries.firstOrNull { it.name == prefs.getString("modo_borracha", null) } ?: ModoBorracha.INTEIRO,
+    )
+        private set
+
+    /** Diâmetro da borracha em dp (na tela, não muda com o zoom). */
+    var tamanhoBorracha by mutableStateOf(prefs.getFloat("tam_borracha", 24f))
+        private set
+
+    /** As 8 cores rápidas do anel. */
+    var coresAnel by mutableStateOf(lerCoresAnel())
+        private set
+
+    // --- Ajustes ---
+    var layoutBarra by mutableStateOf(
+        LayoutBarra.entries.firstOrNull { it.name == prefs.getString("layout_barra", null) } ?: LayoutBarra.TOPO,
+    )
+        private set
+
+    /** Posição da barra flutuante, em fração da área livre (0..1). */
+    var posicaoFlutuante by mutableStateOf(prefs.getFloat("flut_x", 0.5f) to prefs.getFloat("flut_y", 0.02f))
+        private set
+
+    /** false: botão de baixo (primário) = borracha, de cima (secundário) = cores. true: invertido. */
+    var trocarBotoesCaneta by mutableStateOf(prefs.getBoolean("trocar_botoes", false))
+        private set
+
+    var diagnostico by mutableStateOf(prefs.getBoolean("diagnostico", false))
+        private set
+
+    // --- Estado de execução (não persiste) ---
+    var podeDesfazer by mutableStateOf(false)
+    var podeRefazer by mutableStateOf(false)
+    var fundo by mutableStateOf(Fundo.PONTOS)
+    var textoDiagnostico by mutableStateOf("")
+
+    /** Última ferramenta de desenho (caneta) ou de apagar, para o botão da caneta alternar. */
+    val tamanhoAtual: Float get() = tamanhos.getValue(pincel)[indiceTamanho.getValue(pincel)]
+
+    fun escolherPincel(p: TipoPincel) {
+        pincel = p
+        ferramenta = Ferramenta.CANETA
+        prefs.edit().putInt("pincel", p.codigo).apply()
+    }
+
+    fun escolherCor(c: Int) {
+        cor = c or (0xFF shl 24)
+        prefs.edit().putInt("cor", cor).apply()
+    }
+
+    fun escolherSensibilidade(s: Sensibilidade) {
+        sensibilidade = s
+        prefs.edit().putString("sensibilidade", s.name).apply()
+    }
+
+    fun escolherIndiceTamanho(i: Int) {
+        indiceTamanho = indiceTamanho + (pincel to i.coerceIn(0, 2))
+        prefs.edit().putInt("tam_idx_${pincel.name}", i).apply()
+    }
+
+    /** Ajusta o valor do atalho [i] do pincel atual (o deslizador). */
+    fun ajustarTamanho(i: Int, dp: Float) {
+        val lista = tamanhos.getValue(pincel).toMutableList()
+        lista[i] = dp.coerceIn(faixaTamanho(pincel).start, faixaTamanho(pincel).endInclusive)
+        tamanhos = tamanhos + (pincel to lista)
+        prefs.edit().putString("tamanhos_${pincel.name}", lista.joinToString(",")).apply()
+    }
+
+    fun escolherModoBorracha(m: ModoBorracha) {
+        modoBorracha = m
+        prefs.edit().putString("modo_borracha", m.name).apply()
+    }
+
+    fun ajustarTamanhoBorracha(dp: Float) {
+        tamanhoBorracha = dp.coerceIn(FAIXA_BORRACHA.start, FAIXA_BORRACHA.endInclusive)
+        prefs.edit().putFloat("tam_borracha", tamanhoBorracha).apply()
+    }
+
+    fun substituirCorAnel(indice: Int, c: Int) {
+        if (indice !in coresAnel.indices) return
+        coresAnel = coresAnel.toMutableList().also { it[indice] = c or (0xFF shl 24) }
+        prefs.edit().putString("cores_anel", coresAnel.joinToString(",")).apply()
+    }
+
+    fun escolherLayoutBarra(l: LayoutBarra) {
+        layoutBarra = l
+        prefs.edit().putString("layout_barra", l.name).apply()
+    }
+
+    fun moverFlutuante(x: Float, y: Float) {
+        posicaoFlutuante = x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
+        prefs.edit().putFloat("flut_x", posicaoFlutuante.first).putFloat("flut_y", posicaoFlutuante.second).apply()
+    }
+
+    fun escolherTrocarBotoes(v: Boolean) {
+        trocarBotoesCaneta = v
+        prefs.edit().putBoolean("trocar_botoes", v).apply()
+    }
+
+    fun escolherDiagnostico(v: Boolean) {
+        diagnostico = v
+        prefs.edit().putBoolean("diagnostico", v).apply()
+    }
+
+    private fun lerTamanhos(p: TipoPincel): List<Float> {
+        val salvo = prefs.getString("tamanhos_${p.name}", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
+        return if (salvo != null && salvo.size == 3) salvo else TAMANHOS_PADRAO.getValue(p)
+    }
+
+    private fun lerCoresAnel(): List<Int> {
+        val salvo = prefs.getString("cores_anel", null)?.split(",")?.mapNotNull { it.toIntOrNull() }
+        return if (salvo != null && salvo.size == CORES_PADRAO.size) salvo else CORES_PADRAO
+    }
+
+    companion object {
+        val CORES_PADRAO = listOf(
+            0xFF000000.toInt(), // preto
+            0xFF1E5BD8.toInt(), // azul
+            0xFFD32F2F.toInt(), // vermelho
+            0xFF2E7D32.toInt(), // verde
+            0xFFEF6C00.toInt(), // laranja
+            0xFF7B1FA2.toInt(), // roxo
+            0xFF757575.toInt(), // cinza
+            0xFFFBC02D.toInt(), // amarelo
+        )
+
+        val TAMANHOS_PADRAO = mapOf(
+            TipoPincel.CANETA to listOf(2f, 4f, 9f),
+            TipoPincel.MARCADOR to listOf(2f, 4f, 9f),
+            TipoPincel.MARCA_TEXTO to listOf(12f, 20f, 32f),
+            TipoPincel.LAPIS to listOf(1.5f, 3f, 5f),
+        )
+
+        fun faixaTamanho(p: TipoPincel): ClosedFloatingPointRange<Float> =
+            if (p == TipoPincel.MARCA_TEXTO) 4f..60f else 0.5f..30f
+
+        val FAIXA_BORRACHA = 4f..80f
+    }
+}

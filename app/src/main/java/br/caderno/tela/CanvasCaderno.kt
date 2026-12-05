@@ -1,0 +1,880 @@
+package br.caderno.tela
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import androidx.ink.authoring.InProgressStrokeId
+import androidx.ink.authoring.InProgressStrokesFinishedListener
+import androidx.ink.authoring.InProgressStrokesView
+import androidx.ink.strokes.Stroke
+import androidx.input.motionprediction.MotionEventPredictor
+import br.caderno.FiltroDeToque
+import br.caderno.GestoNavegacao
+import br.caderno.MedidorTaxa
+import br.caderno.Papel
+import br.caderno.Pinceis
+import br.caderno.Ponto
+import br.caderno.Viewport
+import br.caderno.dados.Codec
+import br.caderno.dados.SessaoCaderno
+import br.caderno.modelo.Afim
+import br.caderno.modelo.Alca
+import br.caderno.modelo.Alteracao
+import br.caderno.modelo.Borracha
+import br.caderno.modelo.Editor
+import br.caderno.modelo.Entradas
+import br.caderno.modelo.Estilo
+import br.caderno.modelo.Laco
+import br.caderno.modelo.Selecao
+import br.caderno.modelo.TipoPincel
+import br.caderno.ui.EstadoApp
+import br.caderno.ui.Ferramenta
+import br.caderno.ui.Fundo
+import br.caderno.ui.ModoBorracha
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.random.Random
+
+/**
+ * O canvas do caderno. Caneta (e mouse, no emulador) usa a ferramenta atual; dedo faz pan e
+ * pinça; dedo perto da caneta é palma. O traço em andamento fica no InProgressStrokesView
+ * (front-buffer, a menor latência do Ink) e os terminados na [CamadaTracos], por blocos.
+ */
+@SuppressLint("ViewConstructor")
+class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayout(context) {
+    private val densidade = resources.displayMetrics.density
+    private val viewport = Viewport(escala = densidade, base = densidade)
+    private val mundoParaTela = Matrix()
+    private val telaParaMundo = Matrix()
+    private val identidade = Matrix()
+
+    private val filtro = FiltroDeToque()
+    private val gesto = GestoNavegacao()
+    private val taxa = MedidorTaxa()
+
+    val camada = CamadaTracos(context, viewport)
+    private val emAndamento = InProgressStrokesView(context)
+    private val sobreposicao = Sobreposicao(context)
+    private val preditor = MotionEventPredictor.newInstance(this)
+
+    private var sessao: SessaoCaderno? = null
+    private val editor: Editor? get() = sessao?.editor
+
+    /** Abre o anel de cores: (x, y na janela, botão da caneta ou 0, para recolorir a seleção?). */
+    /** (x, y na janela, bit do botão em buttonState ou 0, para a seleção, aberto pela caneta). */
+    var abrirAnel: (Float, Float, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> }
+
+    /** O botão de cores, vindo como tecla, foi solto. */
+    var soltarBotaoCores: () -> Unit = {}
+
+    /** Chamado quando o estado de desfazer/refazer muda. */
+    var aoMudarHistorico: () -> Unit = {}
+
+    // --- Gesto em andamento ---
+    private enum class Acao { NENHUMA, TRACO, BORRACHA, LACO, ALCA, ENGOLIR }
+    private var acao = Acao.NENHUMA
+    private var ponteiroCaneta = -1
+    private var tracoAtual: InProgressStrokeId? = null
+    private val estilosEmAndamento = HashMap<InProgressStrokeId, Estilo>()
+    private val ponteirosNavegacao = linkedSetOf<Int>()
+
+    // Borracha
+    private var borrachaX = Float.NaN
+    private var borrachaY = Float.NaN
+    private var cursorBorracha: Ponto? = null
+    private val gesto3 = GestoBotaoTres(densidade)
+    private var menuX = 0f
+    private var menuY = 0f
+
+    // Laço e seleção
+    private val pontosLaco = ArrayList<Float>()
+    private var selecao: Selecao? = null
+    private var alcaAtiva: Alca? = null
+    private var alcaInicial = Afim.IDENTIDADE
+    private var alcaX0 = 0f
+    private var alcaY0 = 0f
+    private var deltaVivo = Afim.IDENTIDADE
+    private val matrizDelta = Matrix()
+
+    // Botões da caneta
+    private var botoesAntes = 0
+    private var hoverX = Float.NaN
+    private var hoverY = Float.NaN
+
+    // Diagnóstico
+    @Volatile private var ferramentaVista = "—"
+    @Volatile private var pressao = 0f
+    @Volatile private var pressaoMin = 0f
+    @Volatile private var pressaoMax = 0f
+    @Volatile private var taxaHz = 0
+    @Volatile private var ignorados = 0
+    private var ultimaTecla = "—"
+    private var ultimosBotoes = 0
+
+    init {
+        setBackgroundColor(Color.WHITE)
+        addView(camada, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(emAndamento, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(sobreposicao, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        emAndamento.eagerInit()
+        emAndamento.addFinishedStrokesListener(object : InProgressStrokesFinishedListener {
+            override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) = aoTerminarTracos(strokes)
+        })
+        atualizarMatrizes()
+    }
+
+    // ------------------------------------------------------------------ sessão
+
+    fun conectar(s: SessaoCaderno) {
+        sessao = s
+        s.editor.aoMudarHistorico = { aoMudarHistorico() }
+        camada.definirCena(s.cena)
+        estado.fundo = Fundo.doCodigo(s.cena.meta("fundo"))
+        camada.fundo = estado.fundo
+        aoMudarHistorico()
+    }
+
+    /** Repassa à camada o que mudou na cena (chamado pelo editor). */
+    fun aoMudarCena(alteracoes: List<Alteracao>) {
+        for (a in alteracoes) {
+            camada.invalidarArea(a.antes)
+            camada.invalidarArea(a.depois)
+            if (a.depois == null) camada.tinta.remover(a.id)
+        }
+    }
+
+    val podeDesfazer get() = editor?.podeDesfazer == true
+    val podeRefazer get() = editor?.podeRefazer == true
+
+    fun desfazer() {
+        encerrarSelecao(voltarParaCaneta = false)
+        editor?.desfazer()
+    }
+
+    fun refazer() {
+        encerrarSelecao(voltarParaCaneta = false)
+        editor?.refazer()
+    }
+
+    fun definirFundo(f: Fundo) {
+        estado.fundo = f
+        camada.fundo = f
+        editor?.definirMeta("fundo", f.codigo)
+    }
+
+    fun centralizar() {
+        viewport.reiniciar()
+        atualizarMatrizes()
+    }
+
+    fun estadoViewport() = floatArrayOf(viewport.escala / densidade, viewport.deslocX, viewport.deslocY)
+
+    fun restaurarViewport(v: FloatArray) {
+        if (v.size != 3) return
+        viewport.definir(v[0] * densidade, v[1], v[2])
+        atualizarMatrizes()
+    }
+
+    /** A ferramenta mudou pela barra: some com a seleção se não for mais o laço. */
+    fun ferramentaMudou() {
+        if (estado.ferramenta != Ferramenta.LACO) encerrarSelecao(voltarParaCaneta = false)
+        if (estado.ferramenta != Ferramenta.BORRACHA) cursorBorracha = null
+        sobreposicao.invalidate()
+    }
+
+    val temSelecao get() = selecao != null
+
+    fun recolorirSelecao(cor: Int) {
+        val s = selecao ?: return
+        editor?.recolorir(s.ids, cor)
+        sobreposicao.invalidate()
+    }
+
+    // ------------------------------------------------------------------ matrizes
+
+    private fun atualizarMatrizes() {
+        mundoParaTela.setScale(viewport.escala, viewport.escala)
+        mundoParaTela.postTranslate(viewport.deslocX, viewport.deslocY)
+        mundoParaTela.invert(telaParaMundo)
+        camada.definirMatriz(mundoParaTela)
+        sobreposicao.invalidate()
+    }
+
+    private fun xMundo(x: Float) = viewport.paraMundoX(x)
+    private fun yMundo(y: Float) = viewport.paraMundoY(y)
+
+    // ------------------------------------------------------------------ eventos
+
+    override fun onInterceptTouchEvent(ev: MotionEvent) = true
+    override fun onInterceptHoverEvent(event: MotionEvent) = true
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        val tipo = e.getToolType(0)
+        if (tipo == MotionEvent.TOOL_TYPE_STYLUS || tipo == MotionEvent.TOOL_TYPE_ERASER) {
+            filtro.canetaVista(e.eventTime)
+            hoverX = e.x; hoverY = e.y
+            verificarBotoes(e)
+            if (gesto3.apertado && gesto3.mover(e.y)) aplicarTamanho(gesto3.valor)
+            val sai = e.actionMasked == MotionEvent.ACTION_HOVER_EXIT
+            cursorBorracha = if (!sai && usandoBorracha(tipo)) Ponto(e.x, e.y) else null
+            sobreposicao.invalidate()
+        }
+        return true
+    }
+
+    override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        // Roda do mouse (emulador): zoom no ponteiro.
+        if (e.actionMasked == MotionEvent.ACTION_SCROLL && e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
+            val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (v != 0f) {
+                viewport.zoom(1.15f.pow(v), e.x, e.y)
+                atualizarMatrizes()
+                return true
+            }
+        }
+        if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS || e.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) {
+            verificarBotoes(e)
+            return true
+        }
+        return super.onGenericMotionEvent(e)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val agora = e.eventTime
+        if (estado.ferramenta == Ferramenta.CANETA) preditor.record(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> aoEncostar(e, agora)
+            MotionEvent.ACTION_MOVE -> aoMover(e, agora)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> aoSoltar(e, agora)
+            MotionEvent.ACTION_CANCEL -> cancelarTudo(e)
+        }
+        return true
+    }
+
+    private fun aoEncostar(e: MotionEvent, agora: Long) {
+        val i = e.actionIndex
+        val id = e.getPointerId(i)
+        val tipo = e.getToolType(i)
+        ferramentaVista = FiltroDeToque.nome(tipo)
+
+        when (filtro.papel(tipo, agora)) {
+            Papel.DESENHO -> {
+                if (acao != Acao.NENHUMA) return
+                requestUnbufferedDispatch(e)
+                verificarBotoes(e)
+                filtro.canetaEncostada = true
+                filtro.canetaVista(agora)
+                if (ponteirosNavegacao.isNotEmpty()) {
+                    ponteirosNavegacao.clear()
+                    gesto.reiniciar()
+                    camada.navegando = false
+                }
+                ponteiroCaneta = id
+                iniciarAcaoCaneta(e, i, tipo)
+            }
+            Papel.NAVEGACAO -> {
+                ponteirosNavegacao += id
+                gesto.reiniciar()
+                camada.navegando = true
+            }
+            Papel.IGNORADO -> ignorados++
+        }
+    }
+
+    private fun usandoBorracha(tipo: Int) = tipo == MotionEvent.TOOL_TYPE_ERASER || estado.ferramenta == Ferramenta.BORRACHA
+
+    private fun iniciarAcaoCaneta(e: MotionEvent, i: Int, tipo: Int) {
+        val x = e.getX(i)
+        val y = e.getY(i)
+        if (gesto3.apertado) {
+            acao = Acao.ENGOLIR
+            return
+        }
+        val sel = selecao
+        if (sel != null) {
+            // Menu da seleção, alças, ou fora (encerra e volta para a caneta).
+            when (sobreposicao.botaoEm(x, y)) {
+                BotaoSelecao.APAGAR -> { editor?.apagar(sel.ids); encerrarSelecao(true); acao = Acao.ENGOLIR; return }
+                BotaoSelecao.DUPLICAR -> { duplicarSelecao(); acao = Acao.ENGOLIR; return }
+                BotaoSelecao.COR -> {
+                    val r = sobreposicao.retanguloBotao(BotaoSelecao.COR)
+                    abrirAnelNaTela(r.centerX(), r.centerY(), 0, paraSelecao = true)
+                    acao = Acao.ENGOLIR
+                    return
+                }
+                null -> Unit
+            }
+            val tol = 22f * densidade / viewport.escala
+            val alca = sel.alcaEm(xMundo(x), yMundo(y), tol, DIST_GIRO_DP * densidade / viewport.escala)
+            if (alca != null) {
+                acao = Acao.ALCA
+                alcaAtiva = alca
+                alcaInicial = sel.transformacao
+                alcaX0 = xMundo(x); alcaY0 = yMundo(y)
+                deltaVivo = Afim.IDENTIDADE
+                return
+            }
+            encerrarSelecao(voltarParaCaneta = true)
+            acao = Acao.ENGOLIR
+            return
+        }
+
+        when {
+            usandoBorracha(tipo) -> {
+                acao = Acao.BORRACHA
+                editor?.abrirGrupo()
+                borrachaX = Float.NaN
+                apagarAte(xMundo(x), yMundo(y))
+                cursorBorracha = Ponto(x, y)
+                sobreposicao.invalidate()
+            }
+            estado.ferramenta == Ferramenta.LACO -> {
+                acao = Acao.LACO
+                pontosLaco.clear()
+                pontosLaco += xMundo(x); pontosLaco += yMundo(y)
+                sobreposicao.invalidate()
+            }
+            else -> {
+                if (sessao == null) { acao = Acao.ENGOLIR; return }
+                acao = Acao.TRACO
+                val p = e.getPressure(i)
+                pressao = p; pressaoMin = p; pressaoMax = p
+                taxa.limpar()
+                val estilo = estiloAtual()
+                tracoAtual = emAndamento.startStroke(e, ponteiroCaneta, Pinceis.brush(estilo, estilo.cor), telaParaMundo, identidade)
+                    .also { estilosEmAndamento[it] = estilo }
+            }
+        }
+    }
+
+    private fun estiloAtual(): Estilo {
+        val p = estado.pincel
+        return Estilo(
+            tipo = p,
+            cor = Editor.corParaPincel(p, estado.cor),
+            tamanho = estado.tamanhoAtual,
+            pressaoMaxima = estado.sensibilidade.pressaoMaxima,
+        )
+    }
+
+    private fun aoMover(e: MotionEvent, agora: Long) {
+        if (acao != Acao.NENHUMA) {
+            val i = e.findPointerIndex(ponteiroCaneta)
+            if (i < 0) return
+            filtro.canetaVista(agora)
+            when (acao) {
+                Acao.TRACO -> {
+                    val traco = tracoAtual ?: return
+                    taxa.registrar(agora, e.historySize + 1)
+                    taxaHz = taxa.hz(agora)
+                    for (h in 0 until e.historySize) registrarPressao(e.getHistoricalPressure(i, h))
+                    registrarPressao(e.getPressure(i))
+                    val previsto = preditor.predict()
+                    try {
+                        emAndamento.addToStroke(e, ponteiroCaneta, traco, previsto)
+                    } finally {
+                        previsto?.recycle()
+                    }
+                }
+                Acao.BORRACHA -> {
+                    for (h in 0 until e.historySize) apagarAte(xMundo(e.getHistoricalX(i, h)), yMundo(e.getHistoricalY(i, h)))
+                    apagarAte(xMundo(e.getX(i)), yMundo(e.getY(i)))
+                    cursorBorracha = Ponto(e.getX(i), e.getY(i))
+                    sobreposicao.invalidate()
+                }
+                Acao.LACO -> {
+                    for (h in 0 until e.historySize) {
+                        pontosLaco += xMundo(e.getHistoricalX(i, h)); pontosLaco += yMundo(e.getHistoricalY(i, h))
+                    }
+                    pontosLaco += xMundo(e.getX(i)); pontosLaco += yMundo(e.getY(i))
+                    sobreposicao.invalidate()
+                }
+                Acao.ALCA -> {
+                    val sel = selecao ?: return
+                    val alca = alcaAtiva ?: return
+                    deltaVivo = sel.delta(alca, alcaInicial, alcaX0, alcaY0, xMundo(e.getX(i)), yMundo(e.getY(i)))
+                    sobreposicao.invalidate()
+                }
+                Acao.ENGOLIR -> if (gesto3.apertado) {
+                    // Ponta encostada com o botão 3 segurado: não escreve, só ajusta o tamanho.
+                    hoverX = e.getX(i); hoverY = e.getY(i)
+                    if (gesto3.mover(e.getY(i))) aplicarTamanho(gesto3.valor)
+                    if (estado.ferramenta == Ferramenta.BORRACHA) cursorBorracha = Ponto(hoverX, hoverY)
+                    sobreposicao.invalidate()
+                }
+                else -> Unit
+            }
+            return
+        }
+
+        if (ponteirosNavegacao.isEmpty()) return
+        val pontos = ponteirosNavegacao.mapNotNull { id ->
+            val i = e.findPointerIndex(id)
+            if (i >= 0) Ponto(e.getX(i), e.getY(i)) else null
+        }
+        val m = gesto.atualizar(pontos) ?: return
+        viewport.mover(m.dx, m.dy)
+        if (m.fator != 1f) viewport.zoom(m.fator, m.focoX, m.focoY)
+        atualizarMatrizes()
+    }
+
+    private fun aoSoltar(e: MotionEvent, agora: Long) {
+        val id = e.getPointerId(e.actionIndex)
+        if (acao != Acao.NENHUMA && id == ponteiroCaneta) {
+            val cancelado = e.flags and MotionEvent.FLAG_CANCELED != 0
+            when (acao) {
+                Acao.TRACO -> tracoAtual?.let {
+                    if (cancelado) {
+                        emAndamento.cancelStroke(it, e); estilosEmAndamento.remove(it)
+                    } else {
+                        emAndamento.finishStroke(e, id, it)
+                    }
+                }
+                Acao.BORRACHA -> {
+                    editor?.fecharGrupo()
+                    cursorBorracha = if (estado.ferramenta == Ferramenta.BORRACHA) Ponto(e.x, e.y) else null
+                }
+                Acao.LACO -> terminarLaco()
+                Acao.ALCA -> terminarAlca()
+                else -> Unit
+            }
+            acao = Acao.NENHUMA
+            tracoAtual = null
+            ponteiroCaneta = -1
+            filtro.canetaEncostada = false
+            filtro.canetaVista(agora)
+            sobreposicao.invalidate()
+        } else if (ponteirosNavegacao.remove(id)) {
+            gesto.reiniciar()
+            if (ponteirosNavegacao.isEmpty()) camada.navegando = false
+        }
+    }
+
+    private fun cancelarTudo(e: MotionEvent) {
+        when (acao) {
+            Acao.TRACO -> tracoAtual?.let { emAndamento.cancelStroke(it, e); estilosEmAndamento.remove(it) }
+            Acao.BORRACHA -> editor?.fecharGrupo()
+            Acao.ALCA -> { deltaVivo = Afim.IDENTIDADE; alcaAtiva = null }
+            Acao.LACO -> pontosLaco.clear()
+            else -> Unit
+        }
+        acao = Acao.NENHUMA
+        tracoAtual = null
+        ponteiroCaneta = -1
+        filtro.canetaEncostada = false
+        ponteirosNavegacao.clear()
+        gesto.reiniciar()
+        camada.navegando = false
+        sobreposicao.invalidate()
+    }
+
+    private fun registrarPressao(p: Float) {
+        pressao = p
+        if (p < pressaoMin) pressaoMin = p
+        if (p > pressaoMax) pressaoMax = p
+    }
+
+    // ------------------------------------------------------------------ traços
+
+    private fun aoTerminarTracos(strokes: Map<InProgressStrokeId, Stroke>) {
+        val ed = editor
+        for ((idAndamento, stroke) in strokes) {
+            val estilo = estilosEmAndamento.remove(idAndamento) ?: continue
+            if (ed == null || stroke.inputs.isEmpty()) continue
+            val entradas = Codec.quantizar(Tinta.entradasDe(stroke.inputs))
+            val id = ed.adicionar(estilo, entradas)
+            camada.tinta.colocar(id, stroke)
+        }
+        emAndamento.removeFinishedStrokes(strokes.keys)
+    }
+
+    // ------------------------------------------------------------------ borracha
+
+    private fun raioBorrachaMundo() = estado.tamanhoBorracha / 2f * densidade / viewport.escala
+
+    /** Apaga do último ponto até (x, y), em passos de meio raio, para não pular traços finos. */
+    private fun apagarAte(x: Float, y: Float) {
+        val ed = editor ?: return
+        val r = raioBorrachaMundo()
+        val passos = if (borrachaX.isNaN()) 1 else max(1, ceil(hypot(x - borrachaX, y - borrachaY) / (r / 2f)).toInt()).coerceAtMost(200)
+        val x0 = if (borrachaX.isNaN()) x else borrachaX
+        val y0 = if (borrachaY.isNaN()) y else borrachaY
+        for (k in 1..passos) {
+            val f = k.toFloat() / passos
+            val px = x0 + (x - x0) * f
+            val py = y0 + (y - y0) * f
+            if (estado.modoBorracha == ModoBorracha.PARCIAL) {
+                ed.apagarParcial(px, py, r)
+            } else {
+                val ids = Borracha.atingidos(ed.cena, px, py, r)
+                if (ids.isNotEmpty()) ed.apagar(ids)
+            }
+        }
+        borrachaX = x; borrachaY = y
+    }
+
+    // ------------------------------------------------------------------ laço e seleção
+
+    private fun terminarLaco() {
+        val ed = editor
+        val poligono = pontosLaco.toFloatArray()
+        pontosLaco.clear()
+        if (ed == null) return
+        val ids = Laco.selecionar(ed.cena, poligono)
+        val sel = Selecao.de(ed.cena, ids) ?: return
+        selecao = sel
+        camada.ocultar(sel.ids)
+    }
+
+    private fun terminarAlca() {
+        val sel = selecao ?: return
+        val delta = deltaVivo
+        deltaVivo = Afim.IDENTIDADE
+        alcaAtiva = null
+        if (!delta.identidade) {
+            editor?.transformar(sel.ids, delta)
+            sel.transformacao = delta.apos(alcaInicial)
+        }
+    }
+
+    private fun duplicarSelecao() {
+        val sel = selecao ?: return
+        val ed = editor ?: return
+        val desloc = 24f
+        val novos = ed.duplicar(sel.ids, Afim.translacao(desloc, desloc))
+        camada.mostrar(sel.ids)
+        val nova = Selecao.de(ed.cena, novos) ?: run { selecao = null; return }
+        selecao = nova
+        camada.ocultar(nova.ids)
+    }
+
+    private fun encerrarSelecao(voltarParaCaneta: Boolean) {
+        val sel = selecao
+        if (sel != null) {
+            camada.mostrar(sel.ids)
+            selecao = null
+            alcaAtiva = null
+            deltaVivo = Afim.IDENTIDADE
+        }
+        if (voltarParaCaneta && estado.ferramenta == Ferramenta.LACO) estado.ferramenta = Ferramenta.CANETA
+        sobreposicao.invalidate()
+    }
+
+    // ------------------------------------------------------------------ botões da caneta
+
+    private val botaoBorracha get() = if (estado.trocarBotoesCaneta) MotionEvent.BUTTON_STYLUS_SECONDARY else MotionEvent.BUTTON_STYLUS_PRIMARY
+    private val botaoCores get() = if (estado.trocarBotoesCaneta) MotionEvent.BUTTON_STYLUS_PRIMARY else MotionEvent.BUTTON_STYLUS_SECONDARY
+
+    private fun verificarBotoes(e: MotionEvent) {
+        val tipo = e.getToolType(0)
+        if (tipo != MotionEvent.TOOL_TYPE_STYLUS && tipo != MotionEvent.TOOL_TYPE_ERASER) return
+        val b = e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)
+        ultimosBotoes = e.buttonState
+        val apertados = b and botoesAntes.inv()
+        botoesAntes = b
+        if (apertados == 0) return
+        if (apertados and botaoBorracha != 0) alternarBorracha()
+        if (apertados and botaoCores != 0 && acao == Acao.NENHUMA) abrirAnelNaTela(e.x, e.y, botaoCores, paraSelecao = false)
+    }
+
+    /**
+     * Tecla vinda da caneta (alguns aparelhos mandam os botões como KeyEvent).
+     * Devolve true se tratou.
+     */
+    fun teclaCaneta(ev: KeyEvent): Boolean {
+        val nome = ev.device?.name
+        ultimaTecla = "${ev.keyCode} (${KeyEvent.keyCodeToString(ev.keyCode)}, ${nome ?: "?"})"
+        val b = BotoesCaneta.botao(ev.keyCode, nome) ?: return false
+        if (b == BotoesCaneta.Botao.TERCEIRO) {
+            teclaBotaoTres(ev)
+            return true
+        }
+        val botao = if (b == BotoesCaneta.Botao.PRIMARIO) MotionEvent.BUTTON_STYLUS_PRIMARY else MotionEvent.BUTTON_STYLUS_SECONDARY
+        when {
+            ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0 -> {
+                if (botao == botaoBorracha) alternarBorracha()
+                if (botao == botaoCores && acao == Acao.NENHUMA) {
+                    val x = if (hoverX.isNaN()) width / 2f else hoverX
+                    val y = if (hoverY.isNaN()) height / 2f else hoverY
+                    // Modo caneta: a cor sob a ponta é escolhida quando o botão for solto.
+                    abrirAnelNaTela(x, y, 0, paraSelecao = false, pelaCaneta = true)
+                }
+            }
+            ev.action == KeyEvent.ACTION_UP && botao == botaoCores -> soltarBotaoCores()
+        }
+        return true
+    }
+
+    /** Botão 3: clique rápido alterna o Selecionar; segurado, subir/descer a ponta muda o tamanho. */
+    private fun teclaBotaoTres(ev: KeyEvent) {
+        when {
+            ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0 -> {
+                if (acao != Acao.NENHUMA) return
+                val (atual, faixa) = tamanhoDaFerramenta()
+                gesto3.apertar(hoverY, atual, faixa)
+                // O mini menu fica parado onde a ponta estava ao apertar.
+                menuX = if (hoverX.isNaN()) width / 2f else hoverX
+                menuY = if (hoverY.isNaN()) height / 2f else hoverY
+                sobreposicao.invalidate()
+            }
+            ev.action == KeyEvent.ACTION_UP -> {
+                val r = gesto3.soltar(ev.eventTime - ev.downTime)
+                if (r == GestoBotaoTres.Resultado.CLIQUE) alternarSelecionar()
+                sobreposicao.invalidate()
+            }
+        }
+    }
+
+    /** Tamanho atual da ferramenta e a faixa permitida: a borracha, se ativa; senão o pincel. */
+    private fun tamanhoDaFerramenta(): Pair<Float, ClosedFloatingPointRange<Float>> =
+        if (estado.ferramenta == Ferramenta.BORRACHA) estado.tamanhoBorracha to EstadoApp.FAIXA_BORRACHA
+        else estado.tamanhoAtual to EstadoApp.faixaTamanho(estado.pincel)
+
+    private fun aplicarTamanho(v: Float) {
+        if (estado.ferramenta == Ferramenta.BORRACHA) estado.ajustarTamanhoBorracha(v)
+        else estado.ajustarTamanho(estado.indiceTamanho.getValue(estado.pincel), v)
+    }
+
+    private fun alternarSelecionar() {
+        if (estado.ferramenta == Ferramenta.LACO) {
+            encerrarSelecao(voltarParaCaneta = true)
+            return
+        }
+        encerrarSelecao(voltarParaCaneta = false)
+        estado.ferramenta = Ferramenta.LACO
+        cursorBorracha = null
+    }
+
+    private fun alternarBorracha() {
+        if (acao != Acao.NENHUMA) return
+        encerrarSelecao(voltarParaCaneta = false)
+        estado.ferramenta = if (estado.ferramenta == Ferramenta.BORRACHA) Ferramenta.CANETA else Ferramenta.BORRACHA
+        cursorBorracha = if (estado.ferramenta == Ferramenta.BORRACHA && !hoverX.isNaN()) Ponto(hoverX, hoverY) else null
+        sobreposicao.invalidate()
+    }
+
+    private fun abrirAnelNaTela(x: Float, y: Float, botao: Int, paraSelecao: Boolean, pelaCaneta: Boolean = botao != 0) {
+        val pos = IntArray(2)
+        getLocationInWindow(pos)
+        abrirAnel(x + pos[0], y + pos[1], botao, paraSelecao, pelaCaneta)
+    }
+
+    // ------------------------------------------------------------------ diagnóstico
+
+    fun textoDiagnostico(): String = buildString {
+        append("ferramenta: $ferramentaVista")
+        append(" · pressão: %.2f (traço %.2f–%.2f)".format(pressao, pressaoMin, pressaoMax))
+        append(" · amostras: $taxaHz Hz · palma ignorada: $ignorados")
+        append(" · zoom: ${(viewport.zoomRelativo * 100).toInt()}%")
+        append(" · traços: ${sessao?.cena?.quantidadeVisivel ?: 0} (na tela ${camada.tracosNaTela}, ${camada.blocosDesenhados} blocos)")
+        append(" · quadro: %.1f ms".format(camada.msUltimoQuadro))
+        append(" · botões: 0x${Integer.toHexString(ultimosBotoes)} · tecla: $ultimaTecla")
+        sessao?.erroGravacao?.let { append(" · ERRO AO GRAVAR: ${it.message}") }
+    }
+
+    /** Enche a área visível (e em volta) de rabiscos sintéticos, num só passo de desfazer. */
+    fun gerarTracosDeTeste(quantidade: Int) {
+        val ed = editor ?: return
+        val rnd = Random(quantidade)
+        val cx = xMundo(width / 2f)
+        val cy = yMundo(height / 2f)
+        val lado = 6000f
+        ed.abrirGrupo()
+        repeat(quantidade) {
+            val x0 = cx + (rnd.nextFloat() - 0.5f) * lado
+            val y0 = cy + (rnd.nextFloat() - 0.5f) * lado
+            val n = 30 + rnd.nextInt(60)
+            val xs = FloatArray(n); val ys = FloatArray(n); val ts = LongArray(n); val ps = FloatArray(n)
+            var x = x0; var y = y0
+            for (k in 0 until n) {
+                x += (rnd.nextFloat() - 0.3f) * 6f
+                y += (rnd.nextFloat() - 0.5f) * 6f
+                xs[k] = x; ys[k] = y; ts[k] = k * 4L; ps[k] = 0.05f + rnd.nextFloat() * 0.25f
+            }
+            val e = Codec.quantizar(Entradas(xs, ys, ts, ps))
+            ed.adicionar(Estilo(br.caderno.modelo.TipoPincel.CANETA, estado.cor, 2.5f, estado.sensibilidade.pressaoMaxima), e)
+        }
+        ed.fecharGrupo()
+    }
+
+    // ------------------------------------------------------------------ desenho por cima
+
+    private enum class BotaoSelecao(val rotulo: String) { APAGAR("Apagar"), DUPLICAR("Duplicar"), COR("Cor") }
+
+    /** Cursor da borracha, laço sendo desenhado, seleção com alças e menu. */
+    private inner class Sobreposicao(context: Context) : View(context) {
+        private val tracejado = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = 0xFF1E5BD8.toInt(); strokeWidth = 1.5f * densidade
+            pathEffect = DashPathEffect(floatArrayOf(6f * densidade, 4f * densidade), 0f)
+        }
+        private val contorno = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = 0xFF555A60.toInt(); strokeWidth = 1.2f * densidade
+        }
+        private val preenchAlca = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val fundoMenu = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2FFFFFF.toInt() }
+        private val texto = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF202124.toInt(); textSize = 15f * densidade; textAlign = Paint.Align.CENTER }
+        private val caminho = Path()
+        private val botoes = LinkedHashMap<BotaoSelecao, RectF>()
+
+        init {
+            setWillNotDraw(false)
+        }
+
+        fun botaoEm(x: Float, y: Float): BotaoSelecao? = botoes.entries.firstOrNull { it.value.contains(x, y) }?.key
+        fun retanguloBotao(b: BotaoSelecao): RectF = botoes[b] ?: RectF()
+
+        override fun onDraw(canvas: Canvas) {
+            botoes.clear()
+            desenharLaco(canvas)
+            selecao?.let { desenharSelecao(canvas, it) }
+            cursorBorracha?.let {
+                canvas.drawCircle(it.x, it.y, estado.tamanhoBorracha / 2f * densidade, contorno)
+            }
+            if (gesto3.apertado) desenharPontaDoTamanho(canvas)
+            if (gesto3.ajustando) desenharMenuTamanho(canvas)
+        }
+
+        private val bola = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val aroBola = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * densidade }
+
+        /**
+         * Com o botão 3 segurado: na ponta, o tamanho do traço na cor atual (preenchido: largura
+         * com pressão média; aro: largura máxima). A borracha já tem o próprio círculo.
+         */
+        private fun desenharPontaDoTamanho(canvas: Canvas) {
+            if (estado.ferramenta == Ferramenta.BORRACHA || hoverX.isNaN()) return
+            val est = Estilo(estado.pincel, estado.cor, estado.tamanhoAtual, estado.sensibilidade.pressaoMaxima)
+            val escala = viewport.escala
+            val rMedio = (est.meiaLargura(est.pressaoMaxima / 2f) * escala).coerceAtLeast(1f)
+            val rMax = (est.meiaLarguraMaxima * escala).coerceAtLeast(1f)
+            bola.color = if (estado.pincel == TipoPincel.MARCA_TEXTO) (estado.cor and 0x00FFFFFF) or (Editor.ALFA_MARCA_TEXTO shl 24) else estado.cor
+            canvas.drawCircle(hoverX, hoverY, rMedio, bola)
+            if (rMax > rMedio + 1f) {
+                aroBola.color = (estado.cor and 0x00FFFFFF) or (0x80 shl 24)
+                canvas.drawCircle(hoverX, hoverY, rMax, aroBola)
+            }
+        }
+
+        private val trilho = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFDADCE0.toInt() }
+        private val trilhoCheio = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E5BD8.toInt() }
+        private val sombra = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
+        private val painel = RectF()
+
+        /** Mini menu ao lado da ponta: deslizador vertical (escala log) e o valor embaixo. */
+        private fun desenharMenuTamanho(canvas: Canvas) {
+            val (_, faixa) = tamanhoDaFerramenta()
+            val v = gesto3.valor
+            val d = densidade
+            val larg = 56f * d
+            val alt = 196f * d
+            val px = menuX
+            val py = menuY
+            // À direita de onde a ponta estava ao apertar; se não couber, à esquerda.
+            var x0 = px + 40f * d
+            if (x0 + larg > width - 8f * d) x0 = px - 40f * d - larg
+            val y0 = (py - alt / 2f).coerceIn(8f * d, (height - alt - 8f * d).coerceAtLeast(8f * d))
+            painel.set(x0, y0, x0 + larg, y0 + alt)
+            canvas.drawRoundRect(painel.left + 1f * d, painel.top + 2f * d, painel.right + 1f * d, painel.bottom + 2f * d, 14f * d, 14f * d, sombra)
+            canvas.drawRoundRect(painel, 14f * d, 14f * d, fundoMenu)
+            canvas.drawRoundRect(painel, 14f * d, 14f * d, contorno)
+
+            val cx = painel.centerX()
+            val topo = y0 + 16f * d
+            val base = y0 + alt - 44f * d
+            val f = GestoBotaoTres.fracao(v, faixa)
+            val yPolegar = base - f * (base - topo)
+            val meia = 3f * d
+            canvas.drawRoundRect(cx - meia, topo, cx + meia, base, meia, meia, trilho)
+            canvas.drawRoundRect(cx - meia, yPolegar, cx + meia, base, meia, meia, trilhoCheio)
+            canvas.drawCircle(cx, yPolegar, 10f * d, preenchAlca)
+            canvas.drawCircle(cx, yPolegar, 10f * d, contorno)
+
+            val rotulo = if (v < 10f) "%.1f".format(java.util.Locale.forLanguageTag("pt-BR"), v) else v.toInt().toString()
+            canvas.drawText(rotulo, cx, y0 + alt - 18f * d, texto)
+        }
+
+        private fun desenharLaco(canvas: Canvas) {
+            if (pontosLaco.size < 4) return
+            caminho.reset()
+            caminho.moveTo(viewport.paraTelaX(pontosLaco[0]), viewport.paraTelaY(pontosLaco[1]))
+            var i = 2
+            while (i < pontosLaco.size) {
+                caminho.lineTo(viewport.paraTelaX(pontosLaco[i]), viewport.paraTelaY(pontosLaco[i + 1]))
+                i += 2
+            }
+            caminho.close()
+            canvas.drawPath(caminho, tracejado)
+        }
+
+        private fun desenharSelecao(canvas: Canvas, sel: Selecao) {
+            val c = sessao?.cena ?: return
+            val delta = deltaVivo
+            matrizDelta.setValues(floatArrayOf(delta.a, delta.c, delta.e, delta.b, delta.d, delta.f, 0f, 0f, 1f))
+            for (id in sel.ids) c.traco(id)?.takeIf { it.visivel }?.let { camada.desenharTraco(canvas, it, matrizDelta) }
+
+            val tr = delta.apos(sel.transformacao)
+            val k = sel.cantos(tr)
+            caminho.reset()
+            caminho.moveTo(viewport.paraTelaX(k[0]), viewport.paraTelaY(k[1]))
+            for (j in 1 until 4) caminho.lineTo(viewport.paraTelaX(k[2 * j]), viewport.paraTelaY(k[2 * j + 1]))
+            caminho.close()
+            canvas.drawPath(caminho, tracejado)
+
+            val raio = 7f * densidade
+            for (j in 0 until 4) {
+                val x = viewport.paraTelaX(k[2 * j]); val y = viewport.paraTelaY(k[2 * j + 1])
+                canvas.drawCircle(x, y, raio, preenchAlca); canvas.drawCircle(x, y, raio, contorno)
+            }
+            val g = sel.pontoGiro(DIST_GIRO_DP * densidade / viewport.escala, tr)
+            val gx = viewport.paraTelaX(g[0]); val gy = viewport.paraTelaY(g[1])
+            val mx = viewport.paraTelaX((k[0] + k[2]) / 2f); val my = viewport.paraTelaY((k[1] + k[3]) / 2f)
+            canvas.drawLine(mx, my, gx, gy, contorno)
+            canvas.drawCircle(gx, gy, raio, preenchAlca); canvas.drawCircle(gx, gy, raio, contorno)
+            canvas.drawText("↻", gx, gy + texto.textSize * 0.35f, texto)
+
+            if (alcaAtiva != null) return
+            // Menu embaixo da seleção (ou em cima, se não couber).
+            var base = -Float.MAX_VALUE; var topo = Float.MAX_VALUE; var esq = Float.MAX_VALUE; var dir = -Float.MAX_VALUE
+            for (j in 0 until 4) {
+                val x = viewport.paraTelaX(k[2 * j]); val y = viewport.paraTelaY(k[2 * j + 1])
+                base = max(base, y); topo = min(topo, y); esq = min(esq, x); dir = max(dir, x)
+            }
+            val larguraBotao = 84f * densidade
+            val altura = 40f * densidade
+            val margem = 14f * densidade
+            val total = larguraBotao * BotaoSelecao.entries.size
+            var y0 = base + margem
+            if (y0 + altura > height) y0 = topo - margem - altura
+            y0 = y0.coerceIn(0f, max(0f, height - altura))
+            val x0 = ((esq + dir) / 2f - total / 2f).coerceIn(0f, max(0f, width - total))
+            val fundo = RectF(x0, y0, x0 + total, y0 + altura)
+            canvas.drawRoundRect(fundo, 10f * densidade, 10f * densidade, fundoMenu)
+            canvas.drawRoundRect(fundo, 10f * densidade, 10f * densidade, contorno)
+            for ((j, b) in BotaoSelecao.entries.withIndex()) {
+                val r = RectF(x0 + j * larguraBotao, y0, x0 + (j + 1) * larguraBotao, y0 + altura)
+                botoes[b] = r
+                canvas.drawText(b.rotulo, r.centerX(), r.centerY() + texto.textSize * 0.35f, texto)
+            }
+        }
+    }
+
+    companion object {
+        /** Distância da alça de girar acima da caixa, em dp. */
+        const val DIST_GIRO_DP = 30f
+    }
+}

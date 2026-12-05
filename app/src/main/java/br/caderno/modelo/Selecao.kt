@@ -1,0 +1,92 @@
+package br.caderno.modelo
+
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.max
+
+enum class Alca { MOVER, CANTO_NO, CANTO_NE, CANTO_SE, CANTO_SO, GIRAR }
+
+/**
+ * Seleção do laço: os elementos e a caixa que os contém no momento da seleção ([caixa], no
+ * mundo). [transformacao] acumula o que já foi aplicado desde então, para a caixa girar e
+ * crescer junto com os traços. Redimensionar é uniforme (mantém a proporção).
+ */
+class Selecao(val ids: List<IdElemento>, val caixa: Retangulo) {
+    var transformacao: Afim = Afim.IDENTIDADE
+
+    /** Cantos da caixa transformada: NO, NE, SE, SO (x, y alternados). */
+    fun cantos(tr: Afim = transformacao): FloatArray {
+        val c = caixa
+        val px = floatArrayOf(c.esq, c.dir, c.dir, c.esq)
+        val py = floatArrayOf(c.topo, c.topo, c.base, c.base)
+        return FloatArray(8) { i -> if (i % 2 == 0) tr.x(px[i / 2], py[i / 2]) else tr.y(px[i / 2], py[i / 2]) }
+    }
+
+    fun centro(tr: Afim = transformacao) = floatArrayOf(tr.x(caixa.centroX, caixa.centroY), tr.y(caixa.centroX, caixa.centroY))
+
+    /** Ponto da alça de girar: acima do meio do lado de cima, a [distancia] dele (no mundo). */
+    fun pontoGiro(distancia: Float, tr: Afim = transformacao): FloatArray {
+        val k = cantos(tr)
+        val mx = (k[0] + k[2]) / 2f
+        val my = (k[1] + k[3]) / 2f
+        val c = centro(tr)
+        var dx = mx - c[0]
+        var dy = my - c[1]
+        val n = hypot(dx, dy)
+        if (n < 1e-6f) { dx = 0f; dy = -1f } else { dx /= n; dy /= n }
+        return floatArrayOf(mx + dx * distancia, my + dy * distancia)
+    }
+
+    /** Qual alça está em (x, y) no mundo, ou null se fora da seleção. */
+    fun alcaEm(x: Float, y: Float, tolerancia: Float, distanciaGiro: Float): Alca? {
+        val g = pontoGiro(distanciaGiro)
+        if (hypot(x - g[0], y - g[1]) <= tolerancia) return Alca.GIRAR
+        val k = cantos()
+        val alcas = arrayOf(Alca.CANTO_NO, Alca.CANTO_NE, Alca.CANTO_SE, Alca.CANTO_SO)
+        for (i in 0 until 4) if (hypot(x - k[2 * i], y - k[2 * i + 1]) <= tolerancia) return alcas[i]
+        if (Geo.dentroDoPoligono(x, y, k)) return Alca.MOVER
+        return null
+    }
+
+    /**
+     * Transformação do arrasto de [alca] de (x0, y0) até (x1, y1), relativa à transformação
+     * [inicial] (a do começo do arrasto). Aplicar: delta.apos(inicial).
+     */
+    fun delta(alca: Alca, inicial: Afim, x0: Float, y0: Float, x1: Float, y1: Float): Afim {
+        return when (alca) {
+            Alca.MOVER -> Afim.translacao(x1 - x0, y1 - y0)
+            Alca.GIRAR -> {
+                val c = centro(inicial)
+                val a = atan2(y1 - c[1], x1 - c[0]) - atan2(y0 - c[1], x0 - c[0])
+                Afim.rotacao(a, c[0], c[1])
+            }
+            else -> {
+                val k = cantos(inicial)
+                val oposto = when (alca) {
+                    Alca.CANTO_NO -> 2
+                    Alca.CANTO_NE -> 3
+                    Alca.CANTO_SE -> 0
+                    else -> 1
+                }
+                val ax = k[2 * oposto]
+                val ay = k[2 * oposto + 1]
+                val d0 = hypot(x0 - ax, y0 - ay)
+                if (d0 < 1e-3f) return Afim.IDENTIDADE
+                val s = max(hypot(x1 - ax, y1 - ay) / d0, ESCALA_MIN)
+                Afim.escala(s, ax, ay)
+            }
+        }
+    }
+
+    companion object {
+        const val ESCALA_MIN = 0.05f
+
+        fun de(cena: Cena, ids: List<IdElemento>): Selecao? {
+            if (ids.isEmpty()) return null
+            var caixa = Retangulo.VAZIO
+            for (id in ids) cena.traco(id)?.takeIf { it.visivel }?.let { caixa = caixa.uniao(it.limitesMundo) }
+            if (caixa.vazio) return null
+            return Selecao(ids, caixa)
+        }
+    }
+}

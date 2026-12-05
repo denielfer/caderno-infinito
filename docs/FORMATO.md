@@ -1,0 +1,117 @@
+# Formato dos cadernos e sincronização
+
+Decisão tomada no começo da fase 1 (dezembro de 2026), antes de existir qualquer caderno salvo.
+
+## O que o formato precisa aguentar
+
+1. **Tablet e PC editando o mesmo caderno sem perder nada**, inclusive quando os dois editam sem estar conectados.
+2. **Mover e renomear** cadernos e pastas sem quebrar links entre documentos.
+3. **Desempenho:** milhares de traços, imagens e PDFs grandes; abrir rápido e gravar cada traço sem reescrever o arquivo inteiro.
+4. **Ler no PC**, de preferência sem depender do Android.
+
+## O que foi comparado
+
+| Opção | Conflito entre aparelhos | Desempenho | Ler no PC | Veredito |
+|---|---|---|---|---|
+| **Um arquivo por caderno** (como Xournal++ `.xopp`, Rnote `.rnote`, Saber `.sbn2`, Excalidraw no Obsidian) | Ruim. Os dois lados reescrevem o mesmo arquivo. O sincronizador escolhe um e descarta o outro (Saber decide pelo horário, sem aviso) ou cria uma cópia de conflito que ninguém mescla. | Reescreve tudo a cada gravação. O JSON é lento para abrir: no benchmark do Rnote, 0,82 s contra 0,02 s em binário. | Bom se for JSON/XML | Descartado |
+| **SQLite por caderno** | Ruim. Copiar o banco separado do `-wal` ou no meio de uma transação corrompe (documentação do SQLite), e há relatos de conflito constante com o Syncthing. | Ótimo | Precisa de ferramenta | Descartado para dados sincronizados. Serve como índice local, que dá para reconstruir. |
+| **CRDT pronto** (Automerge, Yjs, Loro) | Ótimo | Bom | Precisa da biblioteca | Desproporcional. O automerge-java ainda é 0.0.x (wrapper JNI). Yjs e Loro não têm binding Kotlin. Para traços que quase não mudam, um registrador LWW por elemento já é um CRDT. |
+| **Proto do Jetpack Ink** (`ink-storage`) para os pontos | — | Bom | Exige o código nativo do Ink, que não tem versão para Windows nem para JVM na 1.0 | Não usado. Os pontos ficam num formato próprio e documentado. |
+| **Log por aparelho com mescla por elemento** (o modelo de reconciliação do Excalidraw, aplicado a arquivos) | Ótimo. Cada arquivo tem um único escritor, então nunca há conflito de arquivo. A mescla é determinística e não depende da ordem. | Bom. Cada traço é um acréscimo pequeno e a compactação é rara. | Formato binário simples e especificado abaixo. O PC lê com ~150 linhas de código. | **Escolhido** |
+
+## O que foi escolhido
+
+### Ideia
+
+- Cada **elemento** (por enquanto, cada traço) tem um id estável: *aparelho que criou + contador*.
+- O que nunca muda (pontos, pincel, espessura, altura de desenho) é gravado **uma vez**, no registro `Cria`.
+- O que muda (posição/escala/rotação, cor, apagado) é gravado num registro `Altera` pequeno, sem repetir os pontos.
+- Cada registro tem uma **versão**: relógio de Lamport mais o id do aparelho. Em cada elemento vale o registro de maior versão (*last-writer-wins por elemento*). Aplicar os registros é idempotente e não depende da ordem. Por isso juntar os logs de todos os aparelhos sempre dá o mesmo caderno.
+- **Apagar nunca remove nada.** Vira `Altera` com `apagado = true` (*tombstone*), senão um aparelho que ainda tem o traço o "ressuscitaria".
+- **Desfazer** também é só uma `Altera` nova. Por isso funciona mesmo com edições de outro aparelho no meio.
+- **Borracha parcial** = o traço original marcado como apagado + traços novos com os pedaços. Os pedaços herdam a altura de desenho do original.
+- **Cada aparelho só escreve nos próprios arquivos.** Nenhum arquivo tem dois escritores, então qualquer forma de copiar arquivos entre os aparelhos funciona sem conflito.
+
+### Limitação conhecida
+
+Se os dois aparelhos mudarem **o mesmo traço** ao mesmo tempo, sem sincronizar (por exemplo, um move e o outro recolore), só a mudança de versão maior fica. Para traços isso é raro. Se incomodar, dá para separar as propriedades em registradores independentes (posição, cor, apagado) sem mudar o resto do formato.
+
+### Pastas
+
+```
+cadernos/
+  <uuid do caderno>/
+    caderno.json                          {"formato": 1, "id": "<uuid>"} (escrito uma vez, ao criar)
+    registros/
+      <aparelho em 16 hex>-<segmento>.log   ex.: 9f3c0a11d2e4b5f6-000001.log
+```
+
+- As pastas têm o **nome do uuid**, não do título. Título, pasta-mãe na árvore (fase 2) e fundo são valores `Meta` dentro dos logs. Assim, renomear e mover não mexem em arquivo nenhum, e links por uuid (fase 4) nunca quebram.
+- Imagens e PDFs (fase 3) vão em `anexos/<sha-256>.<ext>`. São imutáveis e endereçados pelo conteúdo: dois aparelhos que importam o mesmo arquivo geram o mesmo nome.
+- No tablet, os cadernos ficam na **pasta privada do app** (`filesDir/cadernos`): é rápida, não precisa de permissão especial e o FUSE do armazenamento compartilhado não deixa lento.
+
+### Arquivo de log (`.log`)
+
+Inteiros em big-endian.
+
+```
+cabeçalho (8 bytes):  "MCAD"  versão u8 (=1)  3 bytes reservados (0)
+quadros, um atrás do outro:
+  tamanho   u32           bytes do registro
+  registro  [tamanho]     ver abaixo
+  crc32     u32           CRC-32 (zlib) do registro
+```
+
+Na leitura, um quadro com tamanho impossível, um CRC errado ou um fim cortado encerra o arquivo. O que veio antes vale. O app corta esse resto estragado nos seus próprios logs, e o dos outros aparelhos ele só ignora até a próxima sincronização.
+
+Um log só cresce: novos registros vão para o fim do segmento atual. Quando ele passa de 8 MB, abre-se o segmento seguinte. A **compactação** grava num segmento novo só os registros deste aparelho que ainda vencem a mescla e, depois de gravado, apaga os segmentos antigos deste aparelho. Ela roda ao abrir o caderno se o log tiver mais de 2000 registros e mais que o dobro do necessário.
+
+### Registro
+
+Notação: `var` = varint LEB128 sem sinal. `zz` = varint zigzag (com sinal). `f32` = IEEE-754.
+
+```
+tipo u8            1 = Cria, 2 = Altera, 3 = Meta
+versão             lamport var, aparelho i64
+
+Cria:   id (aparelho i64, n var)  z zz  estilo  props  entradas
+Altera: id (aparelho i64, n var)  props
+Meta:   chave texto  valor texto              (texto = tamanho var + UTF-8)
+
+estilo:   pincel u8 (1 caneta, 2 marcador, 3 marca-texto, 4 lápis)  cor i32 (ARGB)
+          tamanho f32 (unidades do mundo)  pressão máxima f32 (sensibilidade)
+props:    flags u8 (bit0 apagado, bit1 tem transformação)  cor i32 (ARGB)
+          [a b c d e f f32 ×6, se bit1]   x' = a·x + c·y + e,  y' = b·x + d·y + f
+entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, bit3 unidade)
+          ferramenta u8 (0 ?, 1 mouse, 2 dedo, 3 caneta)  [unidade em cm f32, se bit3]  semente i32
+          n vezes:  dx zz  dy zz  dt zz  [pressão u16] [inclinação u16] [orientação u16]
+```
+
+- **Coordenadas:** 1 unidade do mundo = 1 dp com zoom de 100%. Os pontos ficam nas coordenadas locais do traço. A posição na tela é a transformação de `props` aplicada a eles.
+- **Quantização:** x e y são inteiros em 1/64 de unidade, gravados como diferença do ponto anterior (1 a 2 bytes cada). O tempo é a diferença em ms. A pressão vai de 0 a 1 em 1/65535. Os ângulos são frações de volta em 1/65535. O app quantiza ao criar o traço, então o que relê é exatamente o que gravou. Na prática, cada amostra ocupa uns 8 a 10 bytes.
+- **Altura de desenho:** o marca-texto fica sempre por baixo. Entre os demais, quem tem `z` maior fica por cima. Empates se resolvem pelo id.
+
+### Desempenho em memória
+
+- Os traços visíveis entram num **índice espacial** (grade de 256 unidades). Borracha, laço e o desenho só olham as células que tocam.
+- O desenho é feito por **blocos de 1024×1024 unidades**. Cada bloco vira uma lista de desenho (`RenderNode`) gravada uma vez e reaproveitada no pan e no zoom. Só se regrava um bloco quando um traço dele muda, ou quando o zoom muda mais de 1,6× desde a última gravação. Blocos fora da tela nem são desenhados.
+- A malha de cada traço (Jetpack Ink) é montada em segundo plano ao abrir o caderno. Recolorir reaproveita a malha.
+
+## Sincronização com o PC (fase 5)
+
+Como nenhum arquivo tem dois escritores, sincronizar é só **copiar os arquivos que faltam ou cresceram**, nos dois sentidos, e propagar a remoção dos segmentos que a compactação apagou. A mescla acontece ao abrir o caderno.
+
+- **Transporte escolhido:** um depósito simples no PC, no app de bandeja que já faz isso para outro app (rede local, pareamento por código). O protocolo é listar os arquivos com tamanho/hash e mandar só o que falta, com retomada para PDFs grandes. Os dados continuam na pasta privada do app no tablet.
+- **Plano B: Syncthing.** O formato funciona com ele sem mudar nada. Só que o app oficial para Android foi descontinuado em dezembro de 2024 (o fork da comunidade continua vivo), ele não alcança a pasta privada de outro app (os cadernos teriam de ir para o armazenamento compartilhado, com a permissão de acesso a todos os arquivos) e é lento com muitos arquivos pequenos nesse armazenamento.
+- **Ler no PC:** o depósito do PC pode ler os logs com o formato acima e exportar PDF/SVG. Um visualizador de PC só precisa desse formato, sem o Jetpack Ink.
+
+## Fontes consultadas
+
+- Excalidraw, reconciliação por `version`/`versionNonce` e tombstones: plus.excalidraw.com/blog/building-excalidraw-p2p-collaboration-feature
+- Saber, sincronização decidida só pelo horário de modificação: github.com/saber-notes/saber (`saber_syncer.dart`)
+- Rnote, JSON contra binário e gravação atômica: github.com/flxzt/rnote/pull/1177
+- Xournal++, formato `.xopp`: github.com/xournalpp/xournalpp/discussions/5098
+- SQLite, como corromper um banco: sqlite.org/howtocorrupt.html
+- Syncthing, conflitos: docs.syncthing.net/users/syncing.html. App Android arquivado: github.com/syncthing/syncthing-android
+- Android, acesso a todos os arquivos e SAF: developer.android.com/training/data-storage
+- Jetpack Ink, notas de versão e `ink-storage`: developer.android.com/jetpack/androidx/releases/ink
