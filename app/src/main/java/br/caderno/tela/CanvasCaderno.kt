@@ -7,7 +7,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -112,8 +111,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     /** As camadas (ou quem está nelas, ou a ativa) mudaram. */
     var aoMudarCamadas: () -> Unit = {}
 
-    /** O que está desenhado mudou (para refazer as miniaturas das camadas). */
-    var aoMudarConteudo: () -> Unit = {}
+    /** O que está desenhado nas camadas dadas mudou (para refazer as miniaturas delas). */
+    var aoMudarConteudo: (Set<String>) -> Unit = {}
 
     /** Recado curto para o usuário (ex.: a camada ativa está travada). */
     var aoAvisar: (String) -> Unit = {}
@@ -181,7 +180,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private var ultimosBotoes = 0
 
     init {
-        setBackgroundColor(Color.WHITE)
+        // Sem fundo próprio: a camada pinta o papel (evita pintar a tela inteira duas vezes).
         addView(camada, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(emAndamento, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(sobreposicao, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -202,6 +201,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         s.editor.aoMudarCamadas = {
             // Desfazer pode apagar a camada ativa: passa para uma que existe.
             s.editor.camadaAtiva = s.cena.camadaValida(s.editor.camadaAtiva)
+            // Ordem e opacidade não geram alterações de elementos: a tela só recompõe.
+            camada.aparenciaMudou()
             aoMudarCamadas()
         }
         s.editor.camadaAtiva = s.cena.camadaValida(null)
@@ -235,14 +236,18 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Repassa à camada o que mudou na cena (chamado pelo editor). */
     fun aoMudarCena(alteracoes: List<Alteracao>) {
-        val c = editor?.cena
+        val c = editor?.cena ?: return
+        val mudaram = HashSet<String>()
         for (a in alteracoes) {
-            camada.invalidarArea(a.antes)
-            camada.invalidarArea(a.depois)
+            val agora = c.camadaDe(a.id)
+            val antes = a.camadaAntes ?: agora
+            camada.invalidarArea(a.antes, antes)
+            camada.invalidarArea(a.depois, agora)
+            mudaram += antes; mudaram += agora
             // Só solta a malha de quem foi apagado: o que sai da tela por troca de página volta já já.
-            if (a.depois == null && c?.elemento(a.id)?.visivel != true) camada.tinta.remover(a.id)
+            if (a.depois == null && c.elemento(a.id)?.visivel != true) camada.tinta.remover(a.id)
         }
-        if (alteracoes.isNotEmpty()) aoMudarConteudo()
+        if (mudaram.isNotEmpty()) aoMudarConteudo(mudaram)
     }
 
     // ------------------------------------------------------------------ camadas
@@ -318,12 +323,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     }
 
     /**
-     * Miniatura da camada [id] no que se vê agora: [largura] x [altura] px, fundo transparente.
-     * Mostra o conteúdo mesmo com a camada oculta (e sem a opacidade dela).
+     * Miniatura da camada [id] no que se vê agora: [largura] x [altura] px, fundo transparente,
+     * feita em segundo plano ([pronto] na thread principal). Mostra o conteúdo mesmo com a camada
+     * oculta (e sem a opacidade dela).
      */
-    fun miniaturaCamada(id: String, largura: Int, altura: Int): Bitmap? {
-        val c = editor?.cena ?: return null
-        return camada.miniatura(c, id, areaVisivel(), largura, altura)
+    fun pedirMiniaturaCamada(id: String, largura: Int, altura: Int, pronto: (Bitmap?) -> Unit) {
+        val c = editor?.cena ?: return pronto(null)
+        camada.pedirMiniatura(c, id, areaVisivel(), largura, altura, pronto)
     }
 
     val podeDesfazer get() = editor?.podeDesfazer == true
@@ -388,7 +394,10 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     private fun registrarZoom() {
         estado.zoomPorcento = (viewport.zoomRelativo * 100).roundToInt()
-        estado.ultimoZoomMs = SystemClock.uptimeMillis()
+        // O indicador some 1,8 s depois do último aviso: avisar a cada quadro da pinça só
+        // reiniciaria o efeito dele à toa.
+        val agora = SystemClock.uptimeMillis()
+        if (agora - estado.ultimoZoomMs > 250L) estado.ultimoZoomMs = agora
     }
 
     /** A área do mundo que está na tela. */
@@ -1246,7 +1255,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         append(" · pressão: %.2f (traço %.2f–%.2f)".format(pressao, pressaoMin, pressaoMax))
         append(" · amostras: $taxaHz Hz · palma ignorada: $ignorados")
         append(" · zoom: ${(viewport.zoomRelativo * 100).toInt()}%")
-        append(" · traços: ${sessao?.cena?.quantidadeVisivel ?: 0} (na tela ${camada.tracosNaTela}, ${camada.blocosDesenhados} blocos)")
+        append(" · traços: ${sessao?.cena?.quantidadeVisivel ?: 0} (na tela ${camada.contarNaTela()}, ${camada.blocosDesenhados} blocos, ${camada.descreverModo()})")
         append(" · quadro: %.1f ms".format(camada.msUltimoQuadro))
         append(" · botões: 0x${Integer.toHexString(ultimosBotoes)} · tecla: $ultimaTecla")
         sessao?.erroGravacao?.let { append(" · ERRO AO GRAVAR: ${it.message}") }

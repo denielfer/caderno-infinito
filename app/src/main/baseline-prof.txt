@@ -1,0 +1,4 @@
+# Perfil de base: compila AOT todo o código do app na instalação (via profileinstaller),
+# em vez de interpretar/JIT nos primeiros usos. As bibliotecas (Compose, Ink) trazem os delas.
+HSPLbr/caderno/**->**(**)**
+Lbr/caderno/**;

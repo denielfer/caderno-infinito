@@ -128,4 +128,24 @@ class EditorTest {
         assertEquals(0xFF123456.toInt(), Editor.corParaPincel(TipoPincel.CANETA, 0x00123456))
         assertEquals((Editor.ALFA_MARCA_TEXTO shl 24) or 0x123456, Editor.corParaPincel(TipoPincel.MARCA_TEXTO, 0xFF123456.toInt()))
     }
+
+    @Test
+    fun borrachaParcialGravaUmLotePorPonto() {
+        var gravacoes = 0
+        val ed = Editor(Cena(Aux.DISP_A), gravar = { gravacoes++ }, aoMudar = {})
+        // Três traços verticais cruzando y = 0, na mesma coluna.
+        repeat(3) { i ->
+            val n = 11
+            ed.adicionar(Aux.CANETA, Entradas(FloatArray(n) { i * 2f }, FloatArray(n) { -50f + 10f * it }, LongArray(n) { it * 5L }, FloatArray(n) { 0.2f }))
+        }
+        gravacoes = 0
+        ed.abrirGrupo()
+        val cortados = ed.apagarParcial(2f, 0f, 6f)
+        ed.fecharGrupo()
+        assertEquals(3, cortados)
+        assertEquals("os três cortes numa gravação só", 1, gravacoes)
+        // Um passo de desfazer devolve os três inteiros.
+        ed.desfazer()
+        assertEquals(3, ed.cena.quantidadeVisivel)
+    }
 }
