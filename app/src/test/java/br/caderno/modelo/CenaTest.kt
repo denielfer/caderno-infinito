@@ -60,7 +60,7 @@ class CenaTest {
         c.aplicar(cria())
         val area = Retangulo(0f, -5f, 100f, 5f)
         assertEquals(1, c.visiveisEm(area).size)
-        val alt = c.aplicar(altera(2, DISP_A, cor = 1, apagado = true))!!
+        val alt = c.aplicar(altera(2, DISP_A, cor = 1, apagado = true)).single()
         assertNull(alt.depois)
         assertTrue(c.visiveisEm(area).isEmpty())
         c.aplicar(altera(3, DISP_A, cor = 1, apagado = false))

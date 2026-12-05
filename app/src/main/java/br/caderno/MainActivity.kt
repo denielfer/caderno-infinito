@@ -67,6 +67,8 @@ import br.caderno.ui.BotaoSairFoco
 import br.caderno.ui.CadernoTema
 import br.caderno.ui.Datas
 import br.caderno.ui.DialogoImportarPdf
+import br.caderno.ui.DialogoEscolherPagina
+import br.caderno.ui.EscolhaPagina
 import br.caderno.ui.EstadoApp
 import br.caderno.ui.EstadoGaveta
 import br.caderno.ui.Ferramenta
@@ -210,6 +212,7 @@ class MainActivity : ComponentActivity() {
         canvas.abrirAnel = { x, y, botao, paraSelecao, pelaCaneta -> abrirAnel(x, y, botao, paraSelecao, pelaCaneta) }
         canvas.soltarBotaoCores = { if (anel.aberto) anel.aoBotaoDaCanetaSolto() }
         canvas.aoAbrirLink = { abrirLink(it) }
+        canvas.aoEscolherPagina = { visor, atual, total -> estado.escolhaPagina = EscolhaPagina(visor, atual, total) }
         canvas.camada.cartaoDe = { link ->
             val s = sessaoArvore
             if (s == null || !estadoGaveta.carregada) CartaoLink(CartaoLink.Icone.CADERNO, "…", "", true)
@@ -305,10 +308,25 @@ class MainActivity : ComponentActivity() {
                                 estado.pdfPendente = null
                                 pdfNoCadernoAberto(pdf.uri)
                             },
+                            aoVisualizador = {
+                                estado.pdfPendente = null
+                                pdfComoVisualizador(pdf.uri)
+                            },
                             aoCancelar = { estado.pdfPendente = null },
                         )
                     }
                     estado.passoLink?.let { DialogoLink(it, acoesLink) }
+                    estado.escolhaPagina?.let { e ->
+                        DialogoEscolherPagina(
+                            atual = e.atual,
+                            total = e.total,
+                            aoEscolher = { p ->
+                                estado.escolhaPagina = null
+                                canvas.irParaPagina(e.visor, p)
+                            },
+                            aoCancelar = { estado.escolhaPagina = null },
+                        )
+                    }
                 }
             }
         }
@@ -511,7 +529,22 @@ class MainActivity : ComponentActivity() {
                 canvas.inserirImagens(
                     lugares.mapIndexed { i, l -> NovaImagem(FonteImagem(pdf.anexo, i), l.largura, l.altura, l.transformacao) },
                     selecionarNovas = false,
+                    naPagina = false,
                 )
+            }
+        }
+    }
+
+    /** O PDF entra no caderno aberto como um visualizador (uma página por vez), no centro da tela. */
+    private fun pdfComoVisualizador(uri: Uri) {
+        val s = sessao ?: return
+        fundo.execute {
+            val r = runCatching { importador.importarPdf(uri, Anexos(s.pasta)) }
+            principal.post {
+                r.exceptionOrNull()?.let { avisar("Não consegui abrir o PDF: ${it.message}"); return@post }
+                val pdf = r.getOrThrow()
+                if (canvas.sessaoAtual !== s) return@post
+                canvas.inserirVisor(pdf.anexo, pdf.paginasPt)
             }
         }
     }

@@ -63,6 +63,7 @@ class CacheImagens(
 
     private val pintura = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val pinturaVazia = Paint().apply { color = 0xFFEDEFF2.toInt() }
+    private val pinturaBranca = Paint().apply { color = Color.WHITE }
     private val pinturaBorda = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFC9CED6.toInt() }
     private val rectF = RectF()
 
@@ -71,8 +72,17 @@ class CacheImagens(
      * esticada, o detalhe por cima. Sem nada carregado, um retângulo cinza.
      */
     fun desenhar(canvas: Canvas, im: Imagem) {
-        val e = estados[im.id]
+        // Visualizador que trocou de página: o estado guardado é da página anterior.
+        val e = estados[im.id]?.takeIf { it.im.fonte == im.fonte }
         val base = e?.base
+        if (base == null && im.fonte.ehPdf && estados[im.id] != null) {
+            // Página nova ainda chegando: papel branco com a borda, sem piscar o cinza.
+            rectF.set(0f, 0f, im.largura, im.altura)
+            canvas.drawRect(rectF, pinturaBranca)
+            pinturaBorda.strokeWidth = 0.75f
+            canvas.drawRect(rectF, pinturaBorda)
+            return
+        }
         if (base == null) {
             rectF.set(0f, 0f, im.largura, im.altura)
             canvas.drawRect(rectF, pinturaVazia)
@@ -103,7 +113,13 @@ class CacheImagens(
      */
     fun atualizar(im: Imagem, visivelMundo: Retangulo, escala: Float, navegando: Boolean) {
         if (fechado || anexos == null) return
-        val e = estados.getOrPut(im.id) { Estado(im) }
+        var e = estados.getOrPut(im.id) { Estado(im) }
+        if (e.im.fonte != im.fonte || e.im.largura != im.largura || e.im.altura != im.altura) {
+            // Visualizador que trocou de página (ou foi redimensionado): começa do zero.
+            e.pedindoDetalhe = null
+            e = Estado(im)
+            estados[im.id] = e
+        }
         e.usoEm = ++relogio
         if (e.falhou) return
         val info = infos[im.fonte.anexo]
