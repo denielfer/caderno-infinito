@@ -8,6 +8,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.SweepGradient
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import br.caderno.FiltroDeToque
@@ -26,6 +27,12 @@ import kotlin.math.min
  * ([abrirPeloToque]): tocar numa cor escolhe e fecha; o botãozinho embaixo abre a roda.
  * Com a roda aberta: encostar nela escolhe a cor ao vivo; arrastar da roda (ou da amostra)
  * até um espaço do anel substitui aquela cor rápida. Tocar fora fecha tudo.
+ *
+ * Sub-cores: a ponta pairando (ou o dedo encostado) [ESPERA_SUB_MS] parada numa cor do anel
+ * escurece o resto e mostra os tons dela num arco ([TonsDeCor], [GeometriaSubCores]) e um ✕.
+ * Escolher um tom substitui aquela cor no anel. Pela caneta: leve a ponta ao tom e solte o
+ * botão; pairar no ✕ volta ao anel. Pelo toque: toque no tom (ou arraste o dedo do aperto
+ * até ele e solte); tocar no ✕ ou fora volta ao anel.
  *
  * A geometria fica em [GeometriaAnel]; aqui só há eventos e desenho.
  */
@@ -56,7 +63,7 @@ class AnelDeCoresView(context: Context) : View(context) {
     private enum class Modo { FECHADO, CANETA, TOQUE, RODA }
 
     /** O que o toque em andamento está fazendo, decidido onde ele começou. */
-    private enum class Gesto { NENHUM, ANEL, BOTAO_RODA, RODA, FAIXA, AMOSTRA, IGNORADO }
+    private enum class Gesto { NENHUM, ANEL, BOTAO_RODA, RODA, FAIXA, AMOSTRA, SUB, IGNORADO }
 
     private val densidade = resources.displayMetrics.density
     private val geo = GeometriaAnel.emDp(densidade)
@@ -91,6 +98,40 @@ class AnelDeCoresView(context: Context) : View(context) {
     private val rastro = RastroNaRoda(VELOCIDADE_FIRME_DP_POR_MS * densidade)
     private val filtro = FiltroDeToque()
 
+    /** O botão da caneta que abriu o anel ainda não foi solto. */
+    private var botaoSegurado = false
+
+    /** Última posição da ponta ou do dedo (para a soltura por tecla, que não traz posição). */
+    private var ultimoX = 0f
+    private var ultimoY = 0f
+
+    // --- Sub-cores ---
+    private val geoSub = GeometriaSubCores.emDp(densidade, geo.raioCor)
+    private val permanencia = Permanencia(ESPERA_SUB_MS)
+    private val aoPermanecer = Runnable { verificarPermanencia() }
+
+    private class SubAberta(
+        val indice: Int,
+        val leiaute: GeometriaSubCores.Leiaute,
+        val tons: TonsDeCor.Tons,
+        val xInicial: Float,
+        val yInicial: Float,
+    ) {
+        /** A ponta já saiu do ✕ (se abriu em cima dele, não pode fechar na hora). */
+        var xArmado = false
+
+        /** A ponta já andou desde a abertura; antes disso, ela ainda está "na cor" que abriu. */
+        var moveu = false
+
+        /** O tom sob a ponta. */
+        var tom: Int? = null
+
+        /** Aberta pelo dedo que ainda está encostado (o aperto longo). */
+        var doToqueAtual = false
+    }
+
+    private var sub: SubAberta? = null
+
     // --- Desenho ---
     private val pintaFundo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val pintaTraco = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -109,12 +150,23 @@ class AnelDeCoresView(context: Context) : View(context) {
     // --- API ---
 
     /** Abre em volta da ponta (x, y); [botao] é o bit de buttonState que está apertado (0 se veio por tecla). */
-    fun abrirPelaCaneta(x: Float, y: Float, botao: Int) = abrir(x, y, Modo.CANETA, botao)
+    fun abrirPelaCaneta(x: Float, y: Float, botao: Int) {
+        abrir(x, y, Modo.CANETA, botao)
+        botaoSegurado = true
+    }
 
     fun abrirPeloToque(x: Float, y: Float) = abrir(x, y, Modo.TOQUE, 0)
 
-    /** A soltura do botão da caneta: escolhe a cor sob a ponta, ou fecha sem mudar nada. */
+    /** A soltura do botão da caneta: escolhe a cor (ou o tom) sob a ponta, ou fecha sem mudar nada. */
     fun aoBotaoDaCanetaSolto() {
+        if (!botaoSegurado) return
+        botaoSegurado = false
+        val s = sub
+        if (s != null) {
+            val cor = corDaSubNaSoltura(s, ultimoX, ultimoY)
+            if (cor != null) escolherDaSub(s, cor) else fechar()
+            return
+        }
         if (modo != Modo.CANETA) return
         val i = destaque
         if (i != null && i in cores.indices) escolherEFechar(cores[i]) else fechar()
@@ -124,8 +176,10 @@ class AnelDeCoresView(context: Context) : View(context) {
         if (!aberto) return
         modo = Modo.FECHADO
         botao = 0
+        botaoSegurado = false
         cancelarGesto()
         destaque = null
+        sub = null
         visibility = GONE
         aoFechar()
     }
@@ -134,6 +188,10 @@ class AnelDeCoresView(context: Context) : View(context) {
         cancelarGesto()
         modo = novoModo
         botao = botaoApertado
+        botaoSegurado = false
+        sub = null
+        ultimoX = x
+        ultimoY = y
         pedidoX = x
         pedidoY = y
         centro = encaixar(x, y)
@@ -154,14 +212,17 @@ class AnelDeCoresView(context: Context) : View(context) {
         pedidoX = centro.x
         pedidoY = centro.y
         destaque = null
+        pararPermanencia()
         invalidate()
     }
 
-    private fun encaixar(x: Float, y: Float): Ponto {
+    private fun encaixar(x: Float, y: Float): Ponto =
+        geo.ajustarCentro(x, y, areaUtil(), comBotao = true, comRoda = modo == Modo.RODA)
+
+    private fun areaUtil(): GeometriaAnel.Retangulo {
         val (w, h) = tamanhoDisponivel()
         val m = MARGEM_DP * densidade
-        val area = GeometriaAnel.Retangulo(m, m, w - m, h - m)
-        return geo.ajustarCentro(x, y, area, comBotao = true, comRoda = modo == Modo.RODA)
+        return GeometriaAnel.Retangulo(m, m, w - m, h - m)
     }
 
     /** Fechada (GONE) desde o início, a View ainda não foi medida na primeira abertura. */
@@ -176,6 +237,97 @@ class AnelDeCoresView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (aberto) centro = encaixar(pedidoX, pedidoY)
+        // O arco das sub-cores foi posto para o tamanho antigo: volta ao anel.
+        if (sub != null) fecharSub(destacar = false)
+    }
+
+    // --- Sub-cores ---
+
+    /** Segue o espaço sob a ponta/dedo; ficando [ESPERA_SUB_MS] no mesmo, abre as sub-cores dele. */
+    private fun seguirPermanencia(alvo: Int?, t: Long) {
+        if (!permanencia.atualizar(alvo, t)) return
+        removeCallbacks(aoPermanecer)
+        permanencia.restante(SystemClock.uptimeMillis())?.let { postDelayed(aoPermanecer, it) }
+    }
+
+    private fun pararPermanencia() {
+        permanencia.limpar()
+        removeCallbacks(aoPermanecer)
+    }
+
+    private fun verificarPermanencia() {
+        val i = permanencia.alvo ?: return
+        if (!aberto || sub != null) return
+        val agora = SystemClock.uptimeMillis()
+        if (!permanencia.pronto(agora)) {
+            permanencia.restante(agora)?.let { postDelayed(aoPermanecer, it) }
+            return
+        }
+        if (gesto != Gesto.NENHUM && gesto != Gesto.ANEL) return
+        if (i !in cores.indices || destaque != i) return
+        abrirSub(i)
+    }
+
+    private fun abrirSub(i: Int) {
+        val l = geoSub.posicionar(geo.posicaoEspaco(centro, i), areaUtil())
+        val s = SubAberta(i, l, TonsDeCor.gerar(cores[i]), ultimoX, ultimoY)
+        s.xArmado = !geoSub.noX(l, ultimoX, ultimoY)
+        s.doToqueAtual = gesto == Gesto.ANEL
+        if (gesto == Gesto.ANEL) gesto = Gesto.SUB
+        sub = s
+        permanencia.bloquear()
+        invalidate()
+    }
+
+    /** Volta ao anel; a cor sob a ponta não reabre as sub-cores até a ponta sair dela. */
+    private fun fecharSub(destacar: Boolean) {
+        sub = null
+        removeCallbacks(aoPermanecer)
+        val sob = geo.espacoNoPonto(centro, ultimoX, ultimoY)
+        destaque = if (destacar) sob else null
+        permanencia.atualizar(sob, SystemClock.uptimeMillis())
+        permanencia.bloquear()
+        invalidate()
+    }
+
+    private fun moverNaSub(s: SubAberta, x: Float, y: Float) {
+        if (!s.moveu && hypot(x - s.xInicial, y - s.yInicial) > LIMIAR_MOVER_SUB_DP * densidade) s.moveu = true
+        s.tom = if (s.moveu) geoSub.tomNoPonto(s.leiaute, x, y) else null
+    }
+
+    /** Na soltura do botão: o tom sob a ponta, a própria cor (no pivô, no espaço dela ou sem ter mexido) ou nada. */
+    private fun corDaSubNaSoltura(s: SubAberta, x: Float, y: Float): Int? {
+        if (s.moveu) geoSub.tomNoPonto(s.leiaute, x, y)?.let { return s.tons.cores[it] }
+        val i = s.indice.takeIf { it in cores.indices } ?: return null
+        val naPropria = !s.moveu || geoSub.noPivo(s.leiaute, x, y) || geo.espacoNoPonto(centro, x, y) == i
+        return if (naPropria) cores[i] else null
+    }
+
+    /** Fim de um toque com as sub-cores abertas. */
+    private fun terminarNaSub(s: SubAberta, x: Float, y: Float) {
+        moverNaSub(s, x, y)
+        val tom = s.tom
+        when {
+            tom != null -> escolherDaSub(s, s.tons.cores[tom])
+            geoSub.noX(s.leiaute, x, y) -> fecharSub(destacar = false)
+            // O dedo do aperto longo saiu longe de tudo: deixa aberto para tocar com calma.
+            s.doToqueAtual -> s.doToqueAtual = false
+            (geoSub.noPivo(s.leiaute, x, y) || geo.espacoNoPonto(centro, x, y) == s.indice) &&
+                s.indice in cores.indices -> escolherDaSub(s, cores[s.indice])
+            else -> fecharSub(destacar = false)
+        }
+    }
+
+    /** O tom escolhido passa a ser aquela cor do anel e a cor atual; o anel fecha. */
+    private fun escolherDaSub(s: SubAberta, cor: Int) {
+        sub = null
+        val i = s.indice
+        val opaca = cor or OPACO
+        if (i in cores.indices && (cores[i] or OPACO) != opaca) {
+            aoSubstituirCor(i, opaca)
+            cores = cores.toMutableList().also { it[i] = opaca }
+        }
+        escolherEFechar(opaca)
     }
 
     // --- Eventos ---
@@ -186,29 +338,49 @@ class AnelDeCoresView(context: Context) : View(context) {
         if (ehCaneta(ferramenta)) filtro.canetaVista(e.eventTime)
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
-                if (gesto == Gesto.NENHUM) destaque = geo.espacoNoPonto(centro, e.x, e.y)
-                if (!verificarSolturaDoBotao(e, ferramenta) && modo == Modo.CANETA &&
-                    geo.naZonaDaRoda(centro, e.x, e.y)
-                ) {
-                    abrirRoda()
+                ultimoX = e.x
+                ultimoY = e.y
+                if (verificarSolturaDoBotao(e, ferramenta)) return true
+                val s = sub
+                if (s != null) {
+                    if (gesto == Gesto.NENHUM) pairarNaSub(s, e.x, e.y)
+                } else {
+                    if (gesto == Gesto.NENHUM) {
+                        destaque = geo.espacoNoPonto(centro, e.x, e.y)
+                        seguirPermanencia(destaque, e.eventTime)
+                    }
+                    if (modo == Modo.CANETA && geo.naZonaDaRoda(centro, e.x, e.y)) abrirRoda()
                 }
                 invalidate()
             }
-            MotionEvent.ACTION_HOVER_EXIT -> if (modo != Modo.CANETA && gesto == Gesto.NENHUM) {
-                destaque = null
+            MotionEvent.ACTION_HOVER_EXIT -> if (gesto == Gesto.NENHUM) {
+                if (sub == null) pararPermanencia()
+                if (modo != Modo.CANETA && sub == null) destaque = null
                 invalidate()
             }
         }
         return true
     }
 
+    /** Pairando com as sub-cores abertas: destaca o tom; chegar ao ✕ volta ao anel. */
+    private fun pairarNaSub(s: SubAberta, x: Float, y: Float) {
+        moverNaSub(s, x, y)
+        if (!geoSub.noX(s.leiaute, x, y)) {
+            s.xArmado = true
+        } else if (s.xArmado) {
+            fecharSub(destacar = true)
+        }
+    }
+
     /** A soltura do botão também chega como ACTION_BUTTON_RELEASE, que não é toque nem hover. */
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
         if (!aberto) return false
-        if (e.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE && modo == Modo.CANETA && botao != 0 &&
+        if (e.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE && botaoSegurado && botao != 0 &&
             (e.actionButton and botao) != 0
         ) {
-            destaque = geo.espacoNoPonto(centro, e.x, e.y)
+            ultimoX = e.x
+            ultimoY = e.y
+            if (sub == null) destaque = geo.espacoNoPonto(centro, e.x, e.y)
             aoBotaoDaCanetaSolto()
         }
         return true
@@ -239,6 +411,8 @@ class AnelDeCoresView(context: Context) : View(context) {
                 }
                 idPonteiro = e.getPointerId(0)
                 gestoComDedo = ferramenta == FiltroDeToque.FERRAMENTA_DEDO
+                ultimoX = e.x
+                ultimoY = e.y
                 iniciarGesto(e.x, e.y, t)
             }
             MotionEvent.ACTION_MOVE -> {
@@ -248,12 +422,16 @@ class AnelDeCoresView(context: Context) : View(context) {
                 for (h in 0 until e.historySize) {
                     moverGesto(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h))
                 }
+                ultimoX = e.getX(i)
+                ultimoY = e.getY(i)
                 moverGesto(e.getX(i), e.getY(i), t)
                 invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val i = e.actionIndex
                 if (e.getPointerId(i) == idPonteiro) {
+                    ultimoX = e.getX(i)
+                    ultimoY = e.getY(i)
                     if (gesto != Gesto.IGNORADO) terminarGesto(e.getX(i), e.getY(i), t)
                     idPonteiro = -1
                     gesto = Gesto.NENHUM
@@ -267,20 +445,34 @@ class AnelDeCoresView(context: Context) : View(context) {
         return true
     }
 
-    /** Com a caneta e o botão que abriu: se o bit sumiu do buttonState, é a soltura. */
+    /**
+     * Com a caneta e o botão que abriu: se o bit sumiu do buttonState, é a soltura. Consome o
+     * evento quando a soltura fez algo (no anel da caneta ou nas sub-cores).
+     */
     private fun verificarSolturaDoBotao(e: MotionEvent, ferramenta: Int): Boolean {
-        if (modo != Modo.CANETA || botao == 0 || !ehCaneta(ferramenta)) return false
+        if (!botaoSegurado || botao == 0 || !ehCaneta(ferramenta)) return false
         if ((e.buttonState and botao) != 0) return false
-        destaque = geo.espacoNoPonto(centro, e.x, e.y)
+        val consome = modo == Modo.CANETA || sub != null
+        ultimoX = e.x
+        ultimoY = e.y
+        if (sub == null) destaque = geo.espacoNoPonto(centro, e.x, e.y)
         aoBotaoDaCanetaSolto()
-        return true
+        return consome
     }
 
     private fun iniciarGesto(x: Float, y: Float, t: Long) {
         arrastoX = x
         arrastoY = y
+        sub?.let {
+            it.doToqueAtual = false
+            moverNaSub(it, x, y)
+            gesto = Gesto.SUB
+            invalidate()
+            return
+        }
         val espaco = geo.espacoNoPonto(centro, x, y)
         val comRoda = modo == Modo.RODA
+        seguirPermanencia(espaco, t)
         gesto = when {
             espaco != null -> {
                 destaque = espaco
@@ -319,7 +511,12 @@ class AnelDeCoresView(context: Context) : View(context) {
         arrastoX = x
         arrastoY = y
         when (gesto) {
-            Gesto.ANEL, Gesto.AMOSTRA -> destaque = geo.espacoNoPonto(centro, x, y)
+            Gesto.ANEL -> {
+                destaque = geo.espacoNoPonto(centro, x, y)
+                seguirPermanencia(destaque, t)
+            }
+            Gesto.AMOSTRA -> destaque = geo.espacoNoPonto(centro, x, y)
+            Gesto.SUB -> sub?.let { moverNaSub(it, x, y) }
             Gesto.FAIXA -> brilho = geo.brilhoNaFaixa(centro, y)
             Gesto.RODA -> if (geo.naRoda(centro, x, y, folgaRoda)) {
                 if (dentroDaRoda) {
@@ -365,6 +562,7 @@ class AnelDeCoresView(context: Context) : View(context) {
             Gesto.BOTAO_RODA -> if (geo.noBotaoRoda(centro, x, y)) abrirRoda()
             Gesto.RODA -> if (estavaNaRoda) escolher(corEditada) else soltarCarregada(x, y)
             Gesto.FAIXA -> escolher(corEditada)
+            Gesto.SUB -> sub?.let { terminarNaSub(it, x, y) }
             Gesto.AMOSTRA -> if (geo.naAmostra(centro, x, y, folgaRoda)) escolher(corEditada) else soltarCarregada(x, y)
             else -> {}
         }
@@ -376,6 +574,7 @@ class AnelDeCoresView(context: Context) : View(context) {
         idPonteiro = -1
         dentroDaRoda = false
         carregando = false
+        pararPermanencia()
     }
 
     private fun ajustarNaRoda(x: Float, y: Float) {
@@ -414,6 +613,32 @@ class AnelDeCoresView(context: Context) : View(context) {
         desenharAnel(canvas)
         if (modo == Modo.RODA) desenharRoda(canvas) else desenharBotaoRoda(canvas)
         if (carregando) desenharBolinha(canvas)
+        sub?.let { desenharSub(canvas, it) }
+    }
+
+    private fun desenharSub(canvas: Canvas, s: SubAberta) {
+        val d = densidade
+        val l = s.leiaute
+        canvas.drawColor(COR_ESCURECER_SUB)
+        s.indice.takeIf { it in cores.indices }?.let {
+            desenharCorComBorda(canvas, l.pivo.x, l.pivo.y, geoSub.raioPivo, cores[it])
+        }
+        for (k in s.tons.cores.indices) {
+            val p = geoSub.posicaoTom(l, k)
+            val r = geoSub.raioTom * if (s.tom == k) 1.25f else 1f
+            desenharCorComBorda(canvas, p.x, p.y, r, s.tons.cores[k])
+            if (k == s.tons.original) contorno(canvas, p.x, p.y, r + 5f * d, COR_BORDA, 1.5f * d)
+        }
+        val x = geoSub.centroX(l)
+        circulo(canvas, x.x, x.y, geoSub.raioX, COR_PAINEL)
+        contorno(canvas, x.x, x.y, geoSub.raioX, COR_CONTORNO, 1f * d)
+        val b = geoSub.raioX * 0.42f
+        pintaTraco.color = COR_MARCA
+        pintaTraco.strokeWidth = 2.5f * d
+        pintaTraco.strokeCap = Paint.Cap.ROUND
+        canvas.drawLine(x.x - b, x.y - b, x.x + b, x.y + b, pintaTraco)
+        canvas.drawLine(x.x - b, x.y + b, x.x + b, x.y - b, pintaTraco)
+        pintaTraco.strokeCap = Paint.Cap.BUTT
     }
 
     private fun desenharAnel(canvas: Canvas) {
@@ -545,5 +770,12 @@ class AnelDeCoresView(context: Context) : View(context) {
         const val DESLOCAMENTO_DEDO_DP = 44f
         const val VELOCIDADE_FIRME_DP_POR_MS = 0.2f
         const val BRILHO_MINIMO_NA_RODA = 0.15f
+        const val COR_ESCURECER_SUB = 0x99000000.toInt()
+
+        /** Quanto parado numa cor do anel abre as sub-cores dela. */
+        const val ESPERA_SUB_MS = 500L
+
+        /** Até onde a ponta ainda está "na cor que abriu" as sub-cores. */
+        const val LIMIAR_MOVER_SUB_DP = 10f
     }
 }
