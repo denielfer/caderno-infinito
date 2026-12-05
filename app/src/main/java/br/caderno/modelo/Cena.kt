@@ -55,6 +55,9 @@ class Cena(val disp: Long) {
             is Registro.CriaImagem -> aplicarCria(r.id, r.z, r.versao) {
                 Imagem(r.id, r.z, r.fonte, r.largura, r.altura, r.props, r.versao, r.versao)
             }
+            is Registro.CriaLink -> aplicarCria(r.id, r.z, r.versao) {
+                Link(r.id, r.z, r.destino, r.largura, r.altura, r.props, r.versao, r.versao)
+            }
             is Registro.Altera -> aplicarAltera(r)
             is Registro.Meta -> {
                 val atual = meta[r.chave]
@@ -102,8 +105,14 @@ class Cena(val disp: Long) {
     fun visiveisEm(area: Retangulo): List<Elemento> =
         indice.consultar(area).mapNotNull { elementos[it] }.sortedBy { it.chaveOrdem }
 
-    /** A imagem visível mais de cima no ponto (x, y) do mundo, ou null. */
-    fun imagemEm(x: Float, y: Float): Imagem? =
-        indice.consultar(Retangulo(x, y, x, y)).mapNotNull { elementos[it] as? Imagem }
+    /** O elemento retangular (imagem ou link) visível mais de cima no ponto (x, y) do mundo, ou null. */
+    fun retangularEm(x: Float, y: Float): Retangular? =
+        indice.consultar(Retangulo(x, y, x, y)).mapNotNull { elementos[it] as? Retangular }
             .filter { it.contem(x, y) }.maxByOrNull { it.chaveOrdem }
+
+    /**
+     * O link no ponto (x, y), se for ele o elemento retangular mais de cima ali (uma imagem posta
+     * por cima tapa o link). Traços por cima não tapam: escrever sobre o cartão não o desliga.
+     */
+    fun linkEm(x: Float, y: Float): Link? = retangularEm(x, y) as? Link
 }

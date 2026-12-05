@@ -2,6 +2,8 @@ package br.caderno.dados
 
 import br.caderno.modelo.Afim
 import br.caderno.modelo.Cena
+import br.caderno.modelo.Destino
+import br.caderno.modelo.Link
 import br.caderno.modelo.Editor
 import br.caderno.modelo.FonteImagem
 import br.caderno.modelo.IdElemento
@@ -53,6 +55,29 @@ class ImagensDadosTest {
         assertEquals(5f, lida.limitesMundo.esq, 1e-4f)
         assertEquals(20f, lida.altura, 1e-4f)
         assertEquals(2, Compactacao.meusRegistros(c).size) // CriaImagem + último Altera
+    }
+
+    @Test
+    fun criaLinkIdaEVoltaECompactacao() {
+        val r = Registro.CriaLink(IdElemento(5, 9), Versao(7, 5), 3, "caderno:abc@1,2,0.5", 300f, 64f, Props(Afim.translacao(1f, 2f), 0))
+        assertEquals(r, Codec.decodificar(Codec.codificar(r)))
+        val pasta = tmp.newFolder("l")
+        val repo = Repositorio(pasta, 1L)
+        repo.garantirCriado("l")
+        val ed = Editor(Cena(1L), gravar = { repo.anexar(it) }, aoMudar = {})
+        val l = ed.adicionarLink(Destino.Pasta("p1"), 300f, 64f, Afim.IDENTIDADE)
+        ed.transformar(listOf(l), Afim.translacao(10f, 0f))
+        repo.compactar(ed.cena)
+        val c = Cena(1L).apply { aplicarTodos(Repositorio(pasta, 1L).carregar().registros) }
+        val lido = c.elemento(l) as Link
+        assertEquals("pasta:p1", lido.destino)
+        assertEquals(10f, lido.limitesMundo.esq, 1e-4f)
+    }
+
+    @Test(expected = FormatoInvalido::class)
+    fun linkSemTamanhoEhRecusado() {
+        val r = Registro.CriaLink(IdElemento(1, 2), Versao(3, 1), 4, "pasta:p", 10f, Float.NaN, Props(cor = 0))
+        Codec.decodificar(Codec.codificar(r))
     }
 
     @Test

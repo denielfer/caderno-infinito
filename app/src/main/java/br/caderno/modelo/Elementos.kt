@@ -219,6 +219,20 @@ sealed class Registro {
         val props: Props,
     ) : Registro()
 
+    /**
+     * Cria um link: um cartão que abre [destino] (texto de [Destino.codificar]). Nas coordenadas
+     * locais ocupa (0, 0)–([largura], [altura]), como a imagem.
+     */
+    data class CriaLink(
+        val id: IdElemento,
+        override val versao: Versao,
+        val z: Long,
+        val destino: String,
+        val largura: Float,
+        val altura: Float,
+        val props: Props,
+    ) : Registro()
+
     /** Novas propriedades de um elemento (mover, recolorir, apagar, restaurar). */
     data class Altera(val id: IdElemento, override val versao: Versao, val props: Props) : Registro()
 
@@ -226,7 +240,7 @@ sealed class Registro {
     data class Meta(val chave: String, val valor: String, override val versao: Versao) : Registro()
 }
 
-/** Estado vivo de um elemento do caderno (traço ou imagem) na memória. */
+/** Estado vivo de um elemento do caderno (traço, imagem ou link) na memória. */
 sealed class Elemento(
     val id: IdElemento,
     val z: Long,
@@ -263,10 +277,10 @@ class Traco(
     override val limitesLocais: Retangulo = entradas.limites().expandir(max(estilo.meiaLarguraMaxima, 0.5f))
 }
 
-class Imagem(
+/** Elemento que ocupa um retângulo (0, 0)–([largura], [altura]) nas coordenadas locais: imagem ou link. */
+sealed class Retangular(
     id: IdElemento,
     z: Long,
-    val fonte: FonteImagem,
     val largura: Float,
     val altura: Float,
     props: Props,
@@ -275,12 +289,36 @@ class Imagem(
 ) : Elemento(id, z, props, versaoProps, versaoCria) {
     override val limitesLocais = Retangulo(0f, 0f, largura, altura)
 
-    /** O ponto (x, y) do mundo cai dentro da imagem (considerando rotação)? */
+    /** O ponto (x, y) do mundo cai dentro dele (considerando rotação)? */
     fun contem(x: Float, y: Float): Boolean {
         val inv = props.transformacao.inversa() ?: return false
         return limitesLocais.contem(inv.x(x, y), inv.y(x, y))
     }
 }
+
+class Imagem(
+    id: IdElemento,
+    z: Long,
+    val fonte: FonteImagem,
+    largura: Float,
+    altura: Float,
+    props: Props,
+    versaoProps: Versao,
+    versaoCria: Versao,
+) : Retangular(id, z, largura, altura, props, versaoProps, versaoCria)
+
+/** Cartão que abre um [destino] (caderno, lugar, pasta ou endereço da web) com um toque do dedo. */
+class Link(
+    id: IdElemento,
+    z: Long,
+    /** Como gravado no arquivo; [Destino.ler] interpreta (null = destino que esta versão não entende). */
+    val destino: String,
+    largura: Float,
+    altura: Float,
+    props: Props,
+    versaoProps: Versao,
+    versaoCria: Versao,
+) : Retangular(id, z, largura, altura, props, versaoProps, versaoCria)
 
 data class OrdemDesenho(val z: Long, val id: IdElemento) : Comparable<OrdemDesenho> {
     override fun compareTo(other: OrdemDesenho) = compareValuesBy(this, other, { it.z }, { it.id })

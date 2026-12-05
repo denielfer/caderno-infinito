@@ -81,6 +81,7 @@ interface AcoesCanvas {
     fun tirarFoto()
     fun inserirPdf()
     fun colar()
+    fun inserirLink()
 
     /** Apaga todos os traços do caderno aberto; o Desfazer traz de volta. */
     fun limparCaderno()
@@ -175,6 +176,7 @@ class EstadoApp(private val prefs: SharedPreferences) {
     var ultimoZoomMs by mutableStateOf(0L)
     var nomeCadernoAtual by mutableStateOf("Meu caderno")
     var pdfPendente by mutableStateOf<PdfPendente?>(null)
+    var passoLink by mutableStateOf<PassoLink?>(null)
     var textoDiagnostico by mutableStateOf("")
 
     /** Última ferramenta de desenho (caneta) ou de apagar, para o botão da caneta alternar. */

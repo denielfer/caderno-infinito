@@ -844,6 +844,12 @@ private fun BotaoInserir(acoes: AcoesCanvas) {
                     legenda = "Imagem ou PDF copiado",
                     aoTocar = { aberto = false; acoes.colar() },
                 )
+                ItemMenuInserir(
+                    icone = { IconeLink() },
+                    titulo = "Link…",
+                    legenda = "Para um caderno, lugar, pasta ou site",
+                    aoTocar = { aberto = false; acoes.inserirLink() },
+                )
             }
         }
     }

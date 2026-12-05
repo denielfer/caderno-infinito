@@ -25,16 +25,16 @@ class ImagemTest {
     }
 
     @Test
-    fun imagemEmConsideraRotacaoEPegaADeCima() {
+    fun retangularEmConsideraRotacaoEPegaADeCima() {
         val ed = Aux.editor()
         val (baixo, cima) = ed.adicionarImagens(listOf(nova(0f, 0f), nova(50f, 0f)))
-        assertEquals(cima, ed.cena.imagemEm(60f, 10f)!!.id)
-        assertEquals(baixo, ed.cena.imagemEm(10f, 10f)!!.id)
-        assertNull(ed.cena.imagemEm(10f, 60f))
+        assertEquals(cima, ed.cena.retangularEm(60f, 10f)!!.id)
+        assertEquals(baixo, ed.cena.retangularEm(10f, 10f)!!.id)
+        assertNull(ed.cena.retangularEm(10f, 60f))
         // Girada 90° em volta da origem: (0..100, 0..50) vai para (-50..0, 0..100).
         ed.transformar(listOf(baixo), Afim.rotacao((Math.PI / 2).toFloat(), 0f, 0f))
-        assertEquals(baixo, ed.cena.imagemEm(-25f, 80f)!!.id)
-        assertNull(ed.cena.imagemEm(10f, 10f).takeIf { it?.id == baixo })
+        assertEquals(baixo, ed.cena.retangularEm(-25f, 80f)!!.id)
+        assertNull(ed.cena.retangularEm(10f, 10f).takeIf { it?.id == baixo })
     }
 
     @Test
