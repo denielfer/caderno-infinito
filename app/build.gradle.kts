@@ -55,4 +55,6 @@ dependencies {
     implementation(libs.input.motionprediction)
 
     testImplementation(libs.junit)
+    // org.json de verdade nos testes da JVM (o android.jar só tem a casca).
+    testImplementation(libs.json)
 }
