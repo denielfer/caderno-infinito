@@ -22,6 +22,16 @@ class Cena(val disp: Long) {
     private val donos = HashMap<IdElemento, Registro.NaPagina>()
     /** Visualizador -> elementos que pertencem a alguma página dele (existindo ou não ainda). */
     private val filhos = HashMap<IdElemento, HashSet<IdElemento>>()
+    private val naCamada = HashMap<IdElemento, Registro.NaCamada>()
+    /** Camada -> elementos dela (existindo ou não ainda); quem não tem registro está em [Camadas.BASE]. */
+    private val membros = HashMap<String, HashSet<IdElemento>>()
+    /** As camadas já montadas a partir dos Meta (null = não existe); limpo quando um Meta de camada muda. */
+    private val camadasMontadas = HashMap<String, Camada?>()
+    private var listaCamadas: List<Camada>? = null
+
+    /** Muda a cada alteração em camadas ou em quem está nelas (para o painel saber quando reler). */
+    var versaoCamadas = 0L
+        private set
     val indice = IndiceEspacial<IdElemento>()
 
     /** Relógio de Lamport: maior valor visto até agora. */
@@ -54,6 +64,59 @@ class Cena(val disp: Long) {
     /** Os registros de página que valem agora (para a compactação). */
     fun registrosDono(): Collection<Registro.NaPagina> = donos.values
 
+    /** Os registros de camada que valem agora (para a compactação). */
+    fun registrosCamada(): Collection<Registro.NaCamada> = naCamada.values
+
+    /** A camada a que o elemento [id] pertence. */
+    fun camadaDe(id: IdElemento): String = naCamada[id]?.camada ?: Camadas.BASE
+
+    /** A camada [id], ou null se não existe (apagada ou nunca criada). */
+    fun camada(id: String): Camada? = camadasMontadas.getOrPut(id) {
+        Camadas.montar(id, temMembros = membros[id].orEmpty().any { elementos[it]?.visivel == true }) { prop ->
+            meta(Camadas.chave(id, prop))
+        }
+    }
+
+    /** As camadas que existem, de baixo para cima. Sempre tem pelo menos uma. */
+    val camadas: List<Camada>
+        get() = listaCamadas ?: run {
+            val ids = HashSet<String>()
+            ids += Camadas.BASE
+            for (k in meta.keys) Camadas.daChave(k)?.let { ids += it.first }
+            for ((c, m) in membros) if (m.isNotEmpty()) ids += c
+            val existentes = ids.mapNotNull { camada(it) }.sortedWith(compareBy<Camada> { it.ordem }.thenBy { it.id })
+            existentes.ifEmpty { listOf(Camada(Camadas.BASE, Camadas.NOME_BASE, 0.0)) }
+        }.also { listaCamadas = it }
+
+    /** A camada [preferida], se existe; senão a de cima. */
+    fun camadaValida(preferida: String?): String =
+        preferida?.takeIf { camada(it) != null } ?: camadas.last().id
+
+    /** Os elementos visíveis (não apagados) da camada [camada]. */
+    fun elementosDaCamada(camada: String): List<Elemento> =
+        membros[camada].orEmpty().mapNotNull { elementos[it] }.filter { it.visivel && camadaDe(it.id) == camada }
+
+    /** A ordem de desenho de [el]: a da camada, depois a altura dele. */
+    fun chaveDesenho(el: Elemento): ChaveDesenho =
+        ChaveDesenho(camada(camadaDe(el.id))?.ordem ?: Double.MAX_VALUE, el.z, el.id)
+
+    /** A opacidade (0..1) com que [el] é desenhado: a da camada dele. */
+    fun opacidade(el: Elemento): Float = camada(camadaDe(el.id))?.opacidade ?: 1f
+
+    private fun camadaVisivel(id: String) = camada(id)?.oculta == false
+
+    /**
+     * [el] apareceria se a camada dele estivesse à mostra (para a miniatura de uma camada oculta):
+     * não apagado e, se é de uma página, com ela aberta.
+     */
+    fun visivelSeMostrada(el: Elemento): Boolean {
+        if (!el.visivel || camada(camadaDe(el.id)) == null) return false
+        if (el is Visor) return true
+        val d = dono(el.id) ?: return true
+        val v = elementos[d.visor] as? Visor ?: return false
+        return v.visivel && paginaAtual(v) == d.pagina
+    }
+
     /** A página de visualizador a que [id] pertence, ou null (solto no caderno). */
     fun dono(id: IdElemento): Dono? = donos[id]?.dono
 
@@ -69,11 +132,12 @@ class Cena(val disp: Long) {
 
     /** O elemento aparece na tela? (não apagado e, se for de uma página, com ela aberta). */
     fun naTela(el: Elemento): Boolean {
-        if (!el.visivel) return false
+        if (!el.visivel || !camadaVisivel(camadaDe(el.id))) return false
         if (el is Visor) return true
         val d = dono(el.id) ?: return true
         val v = elementos[d.visor] as? Visor ?: return false
-        return v.visivel && paginaAtual(v) == d.pagina
+        // A página some junto com a camada do visualizador.
+        return v.visivel && camadaVisivel(camadaDe(v.id)) && paginaAtual(v) == d.pagina
     }
 
     fun novaVersao() = Versao(++relogio, disp)
@@ -105,10 +169,12 @@ class Cena(val disp: Long) {
             }
             is Registro.Altera -> aplicarAltera(r, saida)
             is Registro.NaPagina -> aplicarNaPagina(r, saida)
+            is Registro.NaCamada -> aplicarNaCamada(r, saida)
             is Registro.Meta -> {
                 val atual = meta[r.chave]
                 if (atual == null || r.versao > atual.versao) {
                     meta[r.chave] = r
+                    Camadas.daChave(r.chave)?.let { (camada, _) -> camadaMudou(camada, saida) }
                     val idVisor = Visor.idDaChave(r.chave)
                     val v = idVisor?.let { elementos[it] as? Visor }
                     if (v != null) {
@@ -132,6 +198,7 @@ class Cena(val disp: Long) {
             t.versaoProps = pend.versao
         }
         elementos[id] = t
+        entrarNaCamada(id, camadaDe(id))
         if (t is Imagem) listaImagens += t
         if (t is Visor) listaVisores += t
         reindexar(t, sempre = false)?.let { saida += it }
@@ -146,6 +213,11 @@ class Cena(val disp: Long) {
             return
         }
         if (r.versao <= t.versaoProps) return
+        if (t.props.apagado != r.props.apagado) {
+            camadasMontadas.remove(camadaDe(t.id))
+            listaCamadas = null
+            versaoCamadas++
+        }
         t.props = r.props
         t.versaoProps = r.versao
         reindexar(t, sempre = true)?.let { saida += it }
@@ -159,6 +231,42 @@ class Cena(val disp: Long) {
         donos[r.id] = r
         r.dono?.let { filhos.getOrPut(it.visor) { HashSet() } += r.id }
         elementos[r.id]?.let { el -> reindexar(el, sempre = false)?.let { saida += it } }
+    }
+
+    private fun aplicarNaCamada(r: Registro.NaCamada, saida: MutableList<Alteracao>) {
+        val atual = naCamada[r.id]
+        if (atual != null && r.versao <= atual.versao) return
+        val antes = camadaDe(r.id)
+        naCamada[r.id] = r
+        if (antes != r.camada) {
+            membros[antes]?.remove(r.id)
+            camadasMontadas.remove(antes)
+        }
+        entrarNaCamada(r.id, r.camada)
+        val el = elementos[r.id] ?: return
+        // Muda a ordem de desenho (e talvez a visibilidade): redesenha mesmo com a caixa igual.
+        reindexar(el, sempre = true)?.let { saida += it }
+        if (el is Visor) reindexarFilhos(el.id, saida)
+    }
+
+    private fun entrarNaCamada(id: IdElemento, camada: String) {
+        membros.getOrPut(camada) { HashSet() } += id
+        camadasMontadas.remove(camada)
+        listaCamadas = null
+        versaoCamadas++
+    }
+
+    /** Um Meta da [camada] mudou: tudo o que é dela pode ter mudado de visibilidade, ordem ou opacidade. */
+    private fun camadaMudou(camada: String, saida: MutableList<Alteracao>) {
+        camadasMontadas.remove(camada)
+        listaCamadas = null
+        versaoCamadas++
+        for (id in membros[camada].orEmpty()) {
+            val el = elementos[id] ?: continue
+            if (camadaDe(id) != camada) continue
+            reindexar(el, sempre = true)?.let { saida += it }
+            if (el is Visor) reindexarFilhos(el.id, saida)
+        }
     }
 
     /**
@@ -183,12 +291,16 @@ class Cena(val disp: Long) {
 
     /** Elementos na tela cuja caixa toca [area], na ordem de desenho. */
     fun visiveisEm(area: Retangulo): List<Elemento> =
-        indice.consultar(area).mapNotNull { elementos[it] }.sortedBy { it.chaveOrdem }
+        indice.consultar(area).mapNotNull { elementos[it] }.sortedBy { chaveDesenho(it) }
 
-    /** O elemento retangular (imagem, link ou visualizador) na tela mais de cima no ponto (x, y) do mundo, ou null. */
-    fun retangularEm(x: Float, y: Float): Retangular? =
+    /**
+     * O elemento retangular (imagem, link ou visualizador) na tela mais de cima no ponto (x, y) do
+     * mundo, ou null; com [camada], só os dessa camada.
+     */
+    fun retangularEm(x: Float, y: Float, camada: String? = null): Retangular? =
         indice.consultar(Retangulo(x, y, x, y)).mapNotNull { elementos[it] as? Retangular }
-            .filter { it.contem(x, y) && cortePermite(it, x, y) }.maxByOrNull { it.chaveOrdem }
+            .filter { (camada == null || camadaDe(it.id) == camada) && it.contem(x, y) && cortePermite(it, x, y) }
+            .maxByOrNull { chaveDesenho(it) }
 
     /**
      * O link no ponto (x, y), se for ele o elemento retangular mais de cima ali (uma imagem posta
@@ -199,7 +311,7 @@ class Cena(val disp: Long) {
     /** O visualizador na tela mais de cima no ponto (x, y) do mundo (página ou faixa), ou null. */
     fun visorEm(x: Float, y: Float): Visor? =
         indice.consultar(Retangulo(x, y, x, y)).mapNotNull { elementos[it] as? Visor }
-            .filter { it.contem(x, y) }.maxByOrNull { it.chaveOrdem }
+            .filter { it.contem(x, y) }.maxByOrNull { chaveDesenho(it) }
 
     /**
      * A página aberta em que o ponto (x, y) do mundo cai, do visualizador mais de cima ali, ou
@@ -207,7 +319,7 @@ class Cena(val disp: Long) {
      */
     fun paginaEm(x: Float, y: Float): Dono? {
         val v = indice.consultar(Retangulo(x, y, x, y)).mapNotNull { elementos[it] as? Visor }
-            .filter { it.naPagina(x, y, paginaAtual(it)) }.maxByOrNull { it.chaveOrdem } ?: return null
+            .filter { it.naPagina(x, y, paginaAtual(it)) }.maxByOrNull { chaveDesenho(it) } ?: return null
         return Dono(v.id, paginaAtual(v))
     }
 

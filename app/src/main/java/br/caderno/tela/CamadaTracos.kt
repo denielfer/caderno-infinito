@@ -2,6 +2,7 @@ package br.caderno.tela
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -26,6 +27,7 @@ import br.caderno.ui.Fundo
 import br.caderno.ui.PapelFundo
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Traços terminados, desenhados por blocos (tiles) de [TAM_BLOCO] unidades do mundo.
@@ -205,6 +207,17 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
      * (escondido aqui), o corte anda junto.
      */
     fun desenharElemento(canvas: Canvas, el: Elemento, extraMundo: Matrix?) {
+        val alfa = ((cena?.opacidade(el) ?: 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        if (alfa < 255) {
+            val salvo = canvas.saveLayerAlpha(null, alfa)
+            desenharElementoOpaco(canvas, el, extraMundo)
+            canvas.restoreToCount(salvo)
+        } else {
+            desenharElementoOpaco(canvas, el, extraMundo)
+        }
+    }
+
+    private fun desenharElementoOpaco(canvas: Canvas, el: Elemento, extraMundo: Matrix?) {
         val c = cena
         val v = c?.visorQueCorta(el)
         val cortou = v != null
@@ -312,7 +325,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             if (!hw) {
                 // Sem aceleração (não deve acontecer no tablet): desenha direto, sem cache.
                 canvas.save(); canvas.clipRect(area.esq, area.topo, area.dir, area.base)
-                for (t in c.visiveisEm(area)) if (t.id !in ocultos) desenharDireto(canvas, t)
+                desenharPorCamada(canvas, c, c.visiveisEm(area).filter { it.id !in ocultos }, area)
                 canvas.restore()
                 continue
             }
@@ -355,10 +368,51 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         val rc = b.node.beginRecording()
         try {
             rc.translate(-area.esq, -area.topo)
-            for (t in lista) desenharDireto(rc, t)
+            desenharPorCamada(rc, c, lista, area)
         } finally {
             b.node.endRecording()
         }
+    }
+
+    /**
+     * Desenha [lista] (já na ordem de desenho, então cada camada vem junta) e compõe cada camada
+     * com a opacidade dela. Camada a 0% nem é desenhada.
+     */
+    private fun desenharPorCamada(canvas: Canvas, c: Cena, lista: List<Elemento>, area: Retangulo) {
+        var i = 0
+        while (i < lista.size) {
+            val camada = c.camadaDe(lista[i].id)
+            var j = i
+            while (j < lista.size && c.camadaDe(lista[j].id) == camada) j++
+            val alfa = (c.opacidade(lista[i]) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            if (alfa > 0) {
+                val camadaSalva = if (alfa < 255) canvas.saveLayerAlpha(area.esq, area.topo, area.dir, area.base, alfa) else -1
+                for (k in i until j) desenharDireto(canvas, lista[k])
+                if (camadaSalva >= 0) canvas.restoreToCount(camadaSalva)
+            }
+            i = j
+        }
+    }
+
+    /**
+     * Miniatura da camada [camadaId] no pedaço [area] do mundo, encaixada (sem distorcer) num
+     * bitmap [largura] x [altura] de fundo transparente. Desenha em software (o Ink cai no
+     * desenho por Path), mesmo com a camada oculta e sem a opacidade dela.
+     */
+    fun miniatura(c: Cena, camadaId: String, area: Retangulo, largura: Int, altura: Int): Bitmap? {
+        if (largura <= 0 || altura <= 0 || area.vazio) return null
+        val bmp = Bitmap.createBitmap(largura, altura, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val esc = min(largura / area.largura, altura / area.altura)
+        cv.translate((largura - area.largura * esc) / 2f, (altura - area.altura * esc) / 2f)
+        cv.scale(esc, esc)
+        cv.translate(-area.esq, -area.topo)
+        cv.clipRect(area.esq, area.topo, area.dir, area.base)
+        val lista = c.elementosDaCamada(camadaId)
+            .filter { c.visivelSeMostrada(it) && it.limitesMundo.intersecta(area) }
+            .sortedBy { c.chaveDesenho(it) }
+        for (el in lista) desenharDireto(cv, el)
+        return bmp
     }
 
     /** Pede às imagens perto da tela a resolução certa e solta as que estão longe, se faltar memória. */
