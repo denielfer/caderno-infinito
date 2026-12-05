@@ -152,6 +152,19 @@ class Arvore(valores: Map<String, String>) {
         return saida
     }
 
+    /** Pastas e cadernos ativos em ordem de árvore (cada pasta seguida do que tem dentro), com o nível. */
+    fun tudoEmOrdem(): List<Pair<No, Int>> {
+        val saida = ArrayList<Pair<No, Int>>()
+        fun visitar(mae: String?, nivel: Int) {
+            for (n in filhos(mae)) {
+                saida += n to nivel
+                if (n.tipo == TipoNo.PASTA) visitar(n.id, nivel + 1)
+            }
+        }
+        visitar(null, 0)
+        return saida
+    }
+
     /** O caderno ativo editado por último segundo [editadoEm] (ms), fora [exceto]. */
     fun maisRecente(editadoEm: (String) -> Long, exceto: String? = null): No? =
         cadernosAtivos().filter { it.id != exceto }.maxWithOrNull(compareBy<No> { editadoEm(it.id) }.thenBy { it.id })

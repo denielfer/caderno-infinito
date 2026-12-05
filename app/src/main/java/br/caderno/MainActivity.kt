@@ -1,6 +1,7 @@
 package br.caderno
 
 import android.content.ClipboardManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -36,6 +37,10 @@ import br.caderno.dados.Repositorio
 import br.caderno.dados.SessaoArvore
 import br.caderno.dados.SessaoCaderno
 import br.caderno.modelo.Afim
+import br.caderno.modelo.Arvore
+import br.caderno.modelo.CartaoLink
+import br.caderno.modelo.Destino
+import br.caderno.modelo.Link
 import br.caderno.modelo.Cena
 import br.caderno.modelo.EdicaoArvore
 import br.caderno.modelo.FonteImagem
@@ -48,6 +53,10 @@ import br.caderno.tela.CacheTinta
 import br.caderno.tela.CanvasCaderno
 import br.caderno.ui.AcoesArvore
 import br.caderno.ui.AcoesCanvas
+import br.caderno.ui.AcoesDialogoLink
+import br.caderno.ui.DialogoLink
+import br.caderno.ui.ItemDestinoLink
+import br.caderno.ui.PassoLink
 import br.caderno.ui.AnelDeCoresView
 import br.caderno.ui.BarraFerramentas
 import br.caderno.ui.BotaoSairFoco
@@ -57,7 +66,9 @@ import br.caderno.ui.DialogoImportarPdf
 import br.caderno.ui.EstadoApp
 import br.caderno.ui.EstadoGaveta
 import br.caderno.ui.Ferramenta
+import br.caderno.ui.FaixaEscolherLugar
 import br.caderno.ui.Fundo
+import br.caderno.ui.HistoricoVisitas
 import br.caderno.ui.GavetaArvore
 import br.caderno.ui.IndicadorZoom
 import br.caderno.ui.LayoutBarra
@@ -88,6 +99,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var gaveta: ComposeView
     private lateinit var botaoSairFoco: ComposeView
     private lateinit var hudZoom: ComposeView
+    private lateinit var faixaLugar: ComposeView
     private val estadoGaveta = EstadoGaveta()
     private var sessao: SessaoCaderno? = null
     private var sessaoArvore: SessaoArvore? = null
@@ -99,6 +111,13 @@ class MainActivity : ComponentActivity() {
     private var anelParaSelecao = false
     private var layoutAplicado: LayoutBarra? = null
     private val importador by lazy { Importador(contentResolver) }
+
+    /** De onde se saiu ao seguir links (o Voltar retorna). */
+    private val historico = HistoricoVisitas()
+
+    /** Escolhendo o lugar de um link: o caderno e a posição de onde se partiu (o link entra lá). */
+    private class EscolhaLugar(val origem: String, val vista: FloatArray)
+    private var escolha: EscolhaLugar? = null
 
     /** "Compartilhar com" que chegou antes de o caderno terminar de abrir. */
     private var compartilhadoPendente: Intent? = null
@@ -158,6 +177,7 @@ class MainActivity : ComponentActivity() {
                 avisar("Nenhum app de câmera encontrado")
             }
         }
+        override fun inserirLink() = escolherDestinoLink()
         override fun colar() {
             val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
             val uris = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip!!.getItemAt(it).uri }
@@ -179,6 +199,12 @@ class MainActivity : ComponentActivity() {
         canvas = CanvasCaderno(this, estado)
         canvas.abrirAnel = { x, y, botao, paraSelecao, pelaCaneta -> abrirAnel(x, y, botao, paraSelecao, pelaCaneta) }
         canvas.soltarBotaoCores = { if (anel.aberto) anel.aoBotaoDaCanetaSolto() }
+        canvas.aoAbrirLink = { abrirLink(it) }
+        canvas.camada.cartaoDe = { link ->
+            val s = sessaoArvore
+            if (s == null || !estadoGaveta.carregada) CartaoLink(CartaoLink.Icone.CADERNO, "…", "", true)
+            else CartaoLink.de(link.destino, s.arvore)
+        }
         canvas.aoMudarHistorico = {
             estado.podeDesfazer = canvas.podeDesfazer
             estado.podeRefazer = canvas.podeRefazer
@@ -246,6 +272,16 @@ class MainActivity : ComponentActivity() {
                             aoCancelar = { estado.pdfPendente = null },
                         )
                     }
+                    estado.passoLink?.let { DialogoLink(it, acoesLink) }
+                }
+            }
+        }
+
+        faixaLugar = ComposeView(this).apply {
+            visibility = View.GONE
+            setContent {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
+                    FaixaEscolherLugar(aoCancelar = { terminarEscolha(ligar = false) }, aoLigar = { terminarEscolha(ligar = true) })
                 }
             }
         }
@@ -268,6 +304,7 @@ class MainActivity : ComponentActivity() {
                     setMargins(0, 0, m, m)
                 },
             )
+            addView(faixaLugar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             addView(gaveta, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(anel, FrameLayout.LayoutParams(MATCH, MATCH))
         }
@@ -297,6 +334,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // O que é adicionado depois tem prioridade: a gaveta fecha antes de o Voltar seguir o histórico.
+        onBackPressedDispatcher.addCallback(this, voltarDosLinks)
         onBackPressedDispatcher.addCallback(this, voltarFechaGaveta)
 
         disp = prefs.getLong("disp", 0L)
@@ -315,8 +354,12 @@ class MainActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ cadernos
 
-    /** Fecha o caderno aberto (esperando as gravações) e abre [id], criando a pasta se for novo. */
-    private fun abrirCaderno(id: String) {
+    /**
+     * Fecha o caderno aberto (esperando as gravações) e abre [id], criando a pasta se for novo.
+     * A tela vai para [lugar] (link), ou para [vista] (Voltar), ou para onde o caderno parou.
+     * [depois] roda quando ele terminar de abrir.
+     */
+    private fun abrirCaderno(id: String, lugar: Destino.Lugar? = null, vista: FloatArray? = null, depois: (() -> Unit)? = null) {
         sessao?.let { antigo ->
             salvarViewport()
             canvas.desconectar()
@@ -340,7 +383,13 @@ class MainActivity : ComponentActivity() {
                 }
                 canvas.conectar(sess, tinta)
                 val vp = prefs().getString("vp_$id", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
-                if (vp != null) canvas.restaurarViewport(vp.toFloatArray()) else canvas.centralizar()
+                when {
+                    lugar != null -> canvas.irPara(lugar)
+                    vista != null -> canvas.restaurarViewport(vista)
+                    vp != null -> canvas.restaurarViewport(vp.toFloatArray())
+                    else -> canvas.centralizar()
+                }
+                depois?.invoke()
                 compartilhadoPendente?.let { compartilhadoPendente = null; receberCompartilhado(it) }
             },
         )
@@ -478,6 +527,7 @@ class MainActivity : ComponentActivity() {
         s.aoMudar = {
             estadoGaveta.arvore = it
             atualizarNomeCadernoAtual()
+            canvas.camada.invalidarLinks()
         }
         s.abrir { erro ->
             if (erro != null) {
@@ -492,6 +542,7 @@ class MainActivity : ComponentActivity() {
             estadoGaveta.arvore = s.arvore
             estadoGaveta.carregada = true
             atualizarNomeCadernoAtual()
+            canvas.camada.invalidarLinks()
             if (!s.arvore.ativo(idCaderno)) abrirOutroCaderno()
         }
     }
@@ -515,12 +566,14 @@ class MainActivity : ComponentActivity() {
         return logs?.maxOfOrNull { it.lastModified() } ?: pasta.lastModified()
     }
 
-    private fun abrirGaveta() {
+    private fun abrirGaveta() = mostrarGaveta(mostrarCadernoAtual = true)
+
+    private fun mostrarGaveta(mostrarCadernoAtual: Boolean) {
         val a = sessaoArvore?.arvore
         if (a != null) {
             // Mostra o caderno aberto: abre as pastas acima dele.
             val acima = a.caminho(idCaderno).map { it.id }
-            if (!estadoGaveta.pastasAbertas.containsAll(acima)) {
+            if (mostrarCadernoAtual && !estadoGaveta.pastasAbertas.containsAll(acima)) {
                 estadoGaveta.pastasAbertas = estadoGaveta.pastasAbertas + acima
                 salvarPastasAbertas()
             }
@@ -543,6 +596,29 @@ class MainActivity : ComponentActivity() {
 
     private fun salvarPastasAbertas() {
         prefs().edit().putStringSet("pastas_abertas", estadoGaveta.pastasAbertas).apply()
+    }
+
+    private val voltarDosLinks = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (escolha != null) {
+                terminarEscolha(ligar = false)
+                return
+            }
+            val a = sessaoArvore?.arvore
+            val v = historico.voltar { a == null || a.ativo(it) }
+            atualizarVoltar()
+            if (v == null) {
+                // Nada para onde voltar: o Voltar faz o de sempre (sai do app).
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                return
+            }
+            if (v.caderno == idCaderno) canvas.restaurarViewport(v.vista) else abrirCaderno(v.caderno, vista = v.vista)
+        }
+    }
+
+    private fun atualizarVoltar() {
+        voltarDosLinks.isEnabled = escolha != null || !historico.vazio
     }
 
     private val voltarFechaGaveta = object : OnBackPressedCallback(false) {
@@ -623,6 +699,115 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun fechar() = fecharGaveta()
+    }
+
+    // ------------------------------------------------------------------ links
+
+    /** Toque do dedo num link: abre o destino (caderno, lugar, pasta ou página da web). */
+    private fun abrirLink(link: Link) {
+        val a = sessaoArvore?.arvore ?: return
+        val cartao = CartaoLink.de(link.destino, a)
+        when (val d = Destino.ler(link.destino)) {
+            is Destino.Caderno -> {
+                if (!cartao.valido) return avisar(if (a.no(d.id) != null) "Esse caderno está na Lixeira" else "Esse caderno foi apagado")
+                if (d.id == idCaderno && d.lugar == null) return avisar("Esse link é para este caderno")
+                historico.empilhar(HistoricoVisitas.Visita(idCaderno, canvas.estadoViewport()))
+                atualizarVoltar()
+                if (d.id == idCaderno) canvas.irPara(d.lugar!!) else abrirCaderno(d.id, lugar = d.lugar)
+            }
+            is Destino.Pasta -> {
+                if (!cartao.valido) return avisar(if (a.no(d.id) != null) "Essa pasta está na Lixeira" else "Essa pasta foi apagada")
+                estadoGaveta.pastasAbertas = estadoGaveta.pastasAbertas + a.caminho(d.id).map { it.id } + d.id
+                salvarPastasAbertas()
+                mostrarGaveta(mostrarCadernoAtual = false)
+            }
+            is Destino.Web -> {
+                val i = Intent(Intent.ACTION_VIEW, Uri.parse(d.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                try {
+                    startActivity(i)
+                } catch (_: ActivityNotFoundException) {
+                    avisar("Nenhum app abre esse endereço")
+                }
+            }
+            null -> avisar("Esse link foi feito numa versão mais nova do app")
+        }
+    }
+
+    /** Inserir → Link…: escolhe o destino na árvore (ou um endereço da web). */
+    private fun escolherDestinoLink() {
+        val a = sessaoArvore?.arvore ?: return avisar("A lista de cadernos ainda está carregando")
+        estado.passoLink = PassoLink.Escolher(
+            a.tudoEmOrdem().map { (no, nivel) ->
+                ItemDestinoLink(no.id, no.nome, nivel, pasta = no.tipo == TipoNo.PASTA, atual = no.id == idCaderno)
+            },
+        )
+    }
+
+    private val acoesLink = object : AcoesDialogoLink {
+        override fun escolherWeb() {
+            estado.passoLink = PassoLink.Endereco(enderecoCopiado() ?: "")
+        }
+
+        override fun escolherItem(item: ItemDestinoLink) {
+            if (item.pasta) {
+                estado.passoLink = null
+                canvas.inserirLink(Destino.Pasta(item.id))
+            } else {
+                estado.passoLink = PassoLink.CadernoOuLugar(item.id, item.nome, item.atual)
+            }
+        }
+
+        override fun linkCaderno(id: String) {
+            estado.passoLink = null
+            canvas.inserirLink(Destino.Caderno(id))
+        }
+
+        override fun escolherLugar(id: String) {
+            estado.passoLink = null
+            comecarEscolha(id)
+        }
+
+        override fun linkWeb(url: String) {
+            estado.passoLink = null
+            canvas.inserirLink(Destino.Web(url))
+        }
+
+        override fun cancelar() {
+            estado.passoLink = null
+        }
+    }
+
+    /** O endereço da web na área de transferência, se houver um (o campo já vem com ele). */
+    private fun enderecoCopiado(): String? {
+        val cm = getSystemService(ClipboardManager::class.java) ?: return null
+        // Olhar só a descrição não mostra o aviso de "colou da área de transferência".
+        if (cm.primaryClipDescription?.hasMimeType("text/*") != true) return null
+        val texto = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+        return texto?.takeIf { it.contains('.') && Destino.normalizarUrl(it) != null }
+    }
+
+    /** Começa a escolher um lugar em [destino]: abre o caderno e mostra a faixa "Ligar aqui". */
+    private fun comecarEscolha(destino: String) {
+        escolha = EscolhaLugar(idCaderno, canvas.estadoViewport())
+        faixaLugar.visibility = View.VISIBLE
+        atualizarVoltar()
+        if (destino != idCaderno) abrirCaderno(destino)
+    }
+
+    /** Termina a escolha do lugar: volta ao caderno de origem e, com [ligar], põe lá o link para onde a tela está. */
+    private fun terminarEscolha(ligar: Boolean) {
+        val e = escolha ?: return
+        val destino = Destino.Caderno(idCaderno, canvas.lugarAtual())
+        escolha = null
+        faixaLugar.visibility = View.GONE
+        atualizarVoltar()
+        val inserir = { if (ligar) canvas.inserirLink(destino) }
+        if (e.origem == idCaderno) {
+            canvas.restaurarViewport(e.vista)
+            inserir()
+        } else {
+            abrirCaderno(e.origem, vista = e.vista, depois = inserir)
+        }
     }
 
     /**

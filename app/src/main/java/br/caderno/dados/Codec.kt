@@ -27,6 +27,7 @@ object Codec {
     const val TIPO_ALTERA = 2
     const val TIPO_META = 3
     const val TIPO_IMAGEM = 4
+    const val TIPO_LINK = 5
 
     const val QUANT_XY = 64f
     private const val QUANT_U16 = 65535f
@@ -46,6 +47,13 @@ object Codec {
                 s.u8(TIPO_IMAGEM); versao(s, r.versao); id(s, r.id)
                 s.zz(r.z)
                 s.texto(r.fonte.anexo); s.zz(r.fonte.pagina.toLong())
+                s.f32(r.largura); s.f32(r.altura)
+                props(s, r.props)
+            }
+            is Registro.CriaLink -> {
+                s.u8(TIPO_LINK); versao(s, r.versao); id(s, r.id)
+                s.zz(r.z)
+                s.texto(r.destino)
                 s.f32(r.largura); s.f32(r.altura)
                 props(s, r.props)
             }
@@ -82,6 +90,14 @@ object Codec {
                 val l = e.f32(); val a = e.f32()
                 if (!(l > 0f) || !(a > 0f) || l.isInfinite() || a.isInfinite()) throw FormatoInvalido("imagem ${l}x$a")
                 Registro.CriaImagem(id, v, z, FonteImagem(anexo, pagina.toInt()), l, a, props(e))
+            }
+            TIPO_LINK -> {
+                val v = versao(e); val id = id(e)
+                val z = e.zz()
+                val destino = e.texto()
+                val l = e.f32(); val a = e.f32()
+                if (!(l > 0f) || !(a > 0f) || l.isInfinite() || a.isInfinite()) throw FormatoInvalido("link ${l}x$a")
+                Registro.CriaLink(id, v, z, destino, l, a, props(e))
             }
             TIPO_ALTERA -> {
                 val v = versao(e); val id = id(e)

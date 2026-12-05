@@ -2,6 +2,7 @@ package br.caderno.dados
 
 import br.caderno.modelo.Cena
 import br.caderno.modelo.Imagem
+import br.caderno.modelo.Link
 import br.caderno.modelo.Registro
 import br.caderno.modelo.Traco
 import java.io.DataInputStream
@@ -185,6 +186,7 @@ object Compactacao {
                 saida += when (t) {
                     is Traco -> Registro.Cria(t.id, t.versaoCria, t.z, t.estilo, t.entradas, t.props)
                     is Imagem -> Registro.CriaImagem(t.id, t.versaoCria, t.z, t.fonte, t.largura, t.altura, t.props)
+                    is Link -> Registro.CriaLink(t.id, t.versaoCria, t.z, t.destino, t.largura, t.altura, t.props)
                 }
             }
             if (t.versaoProps.disp == disp && t.versaoProps != t.versaoCria) {
