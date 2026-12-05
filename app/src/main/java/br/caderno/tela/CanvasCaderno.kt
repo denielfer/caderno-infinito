@@ -1,5 +1,8 @@
 package br.caderno.tela
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -16,6 +19,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import androidx.compose.ui.graphics.toArgb
 import androidx.ink.authoring.InProgressStrokeId
@@ -141,6 +146,12 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private var hoverX = Float.NaN
     private var hoverY = Float.NaN
 
+    // Voo suave da câmera
+    private var animCamera: ValueAnimator? = null
+    private val interpCamera = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+    private val interpEntrada = DecelerateInterpolator(1.6f)
+    private var selecaoAbertaEmMs = 0L
+
     // Diagnóstico
     @Volatile private var ferramentaVista = "—"
     @Volatile private var pressao = 0f
@@ -181,10 +192,16 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Solta o caderno aberto (ao trocar de caderno): até o próximo [conectar], a caneta não desenha. */
     fun desconectar() {
+        cancelarAnimacaoCamera()
         encerrarSelecao(voltarParaCaneta = false)
         sessao = null
         camada.definirCena(null)
         aoMudarHistorico()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        cancelarAnimacaoCamera()
     }
 
     /** Um dedo encostando agora navegaria (não é palma, com a caneta por perto)? */
@@ -238,16 +255,22 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         camada.definirAcentoLinks(tokens.acento.toArgb())
     }
 
-    fun centralizar() {
-        viewport.reiniciar()
-        atualizarMatrizes()
-        registrarZoom()
+    fun centralizar(animar: Boolean = true) {
+        if (!animar || width <= 0 || height <= 0) {
+            cancelarAnimacaoCamera()
+            viewport.reiniciar()
+            atualizarMatrizes()
+            registrarZoom()
+        } else {
+            animarViewportPara(densidade, 0f, 0f)
+        }
     }
 
     fun estadoViewport() = floatArrayOf(viewport.escala / densidade, viewport.deslocX, viewport.deslocY)
 
     fun restaurarViewport(v: FloatArray) {
         if (v.size != 3) return
+        cancelarAnimacaoCamera()
         viewport.definir(v[0] * densidade, v[1], v[2])
         atualizarMatrizes()
         estado.zoomPorcento = (viewport.zoomRelativo * 100).roundToInt()
@@ -271,10 +294,68 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     fun lugarAtual() = Destino.Lugar(xMundo(width / 2f), yMundo(height / 2f), viewport.escala / densidade)
 
     /** Leva a tela até [lugar]: o centro dele no centro da tela, com o zoom dele. */
-    fun irPara(lugar: Destino.Lugar) {
-        val escala = lugar.escala * densidade
-        viewport.definir(escala, width / 2f - lugar.x * escala, height / 2f - lugar.y * escala)
-        atualizarMatrizes()
+    fun irPara(lugar: Destino.Lugar, animar: Boolean = true) {
+        val escala = (lugar.escala * densidade).coerceIn(Viewport.ESCALA_MIN * densidade, Viewport.ESCALA_MAX * densidade)
+        val dx = width / 2f - lugar.x * escala
+        val dy = height / 2f - lugar.y * escala
+        if (!animar || width <= 0 || height <= 0) {
+            cancelarAnimacaoCamera()
+            viewport.definir(escala, dx, dy)
+            atualizarMatrizes()
+        } else {
+            animarViewportPara(escala, dx, dy)
+        }
+    }
+
+    private fun cancelarAnimacaoCamera() {
+        animCamera?.let {
+            animCamera = null
+            it.cancel()
+            camada.navegando = false
+        }
+    }
+
+    private fun animarViewportPara(escalaAlvo: Float, dxAlvo: Float, dyAlvo: Float) {
+        cancelarAnimacaoCamera()
+        val escala0 = viewport.escala
+        val dx0 = viewport.deslocX
+        val dy0 = viewport.deslocY
+        val escala1 = escalaAlvo.coerceIn(Viewport.ESCALA_MIN * densidade, Viewport.ESCALA_MAX * densidade)
+        if (kotlin.math.abs(escala1 - escala0) < 1e-4f && kotlin.math.abs(dxAlvo - dx0) < 0.5f && kotlin.math.abs(dyAlvo - dy0) < 0.5f) {
+            viewport.definir(escala1, dxAlvo, dyAlvo)
+            atualizarMatrizes()
+            registrarZoom()
+            return
+        }
+        camada.navegando = true
+        animCamera = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 280L
+            interpolator = interpCamera
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                val esc = escala0 * (escala1 / escala0).pow(t)
+                val dx = dx0 + (dxAlvo - dx0) * t
+                val dy = dy0 + (dyAlvo - dy0) * t
+                viewport.definir(esc, dx, dy)
+                atualizarMatrizes()
+                registrarZoom()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (animCamera === animation) {
+                        animCamera = null
+                        camada.navegando = false
+                    }
+                }
+                override fun onAnimationCancel(animation: Animator) {
+                    if (animCamera === animation) {
+                        animCamera = null
+                        camada.navegando = false
+                    }
+                }
+            })
+            start()
+        }
     }
 
     /** Põe um cartão de link para [destino] no meio da tela, já selecionado. */
@@ -344,6 +425,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         if (e.actionMasked == MotionEvent.ACTION_SCROLL && e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
             val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
             if (v != 0f) {
+                cancelarAnimacaoCamera()
                 viewport.zoom(1.15f.pow(v), e.x, e.y)
                 atualizarMatrizes()
                 registrarZoom()
@@ -371,6 +453,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     }
 
     private fun aoEncostar(e: MotionEvent, agora: Long) {
+        cancelarAnimacaoCamera()
         val i = e.actionIndex
         val id = e.getPointerId(i)
         val tipo = e.getToolType(i)
@@ -475,6 +558,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         if (estado.ferramenta != Ferramenta.LACO) estado.ferramenta = Ferramenta.LACO
         cursorBorracha = null
         selecao = sel
+        selecaoAbertaEmMs = SystemClock.uptimeMillis()
         camada.ocultar(sel.ids)
         sobreposicao.invalidate()
     }
@@ -665,6 +749,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     }
 
     private fun cancelarTudo(e: MotionEvent?) {
+        cancelarAnimacaoCamera()
         cancelarSegurarDedo()
         acaoPorDedo = false
         when (acao) {
@@ -751,6 +836,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val ids = Laco.selecionar(ed.cena, poligono)
         val sel = Selecao.de(ed.cena, ids) ?: return
         selecao = sel
+        selecaoAbertaEmMs = SystemClock.uptimeMillis()
         camada.ocultar(sel.ids)
     }
 
@@ -1085,10 +1171,25 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         fun botaoEm(x: Float, y: Float): BotaoSelecao? = botoes.entries.firstOrNull { it.value.contains(x, y) }?.key
         fun retanguloBotao(b: BotaoSelecao): RectF = botoes[b] ?: RectF()
 
+        private var ultimoPassoTracejado = -1
+        private var menuTamanhoAbertoEmMs = 0L
+        private var estavaAjustandoTamanho = false
+
         override fun onDraw(canvas: Canvas) {
             botoes.clear()
+            val agora = SystemClock.uptimeMillis()
+            val temLacoOuSelecao = pontosLaco.size >= 4 || selecao != null
+            if (temLacoOuSelecao) {
+                val passo = ((agora % 700L) / 20L).toInt()
+                if (passo != ultimoPassoTracejado) {
+                    ultimoPassoTracejado = passo
+                    val periodo = 10f * densidade
+                    val fase = (agora % 700L) / 700f * periodo
+                    tracejado.pathEffect = DashPathEffect(floatArrayOf(6f * densidade, 4f * densidade), -fase)
+                }
+            }
             desenharLaco(canvas)
-            selecao?.let { desenharSelecao(canvas, it) }
+            selecao?.let { desenharSelecao(canvas, it, agora) }
             cursorBorracha?.let {
                 val r = diametroBorrachaDp() / 2f * densidade
                 canvas.drawCircle(it.x, it.y, r, borrachaPreench)
@@ -1096,7 +1197,21 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 canvas.drawCircle(it.x, it.y, (r - 1.2f * densidade).coerceAtLeast(1f), borrachaAroInterno)
             }
             if (gesto3.apertado) desenharPontaDoTamanho(canvas)
-            if (gesto3.ajustando) desenharMenuTamanho(canvas)
+            if (gesto3.ajustando) {
+                if (!estavaAjustandoTamanho) {
+                    estavaAjustandoTamanho = true
+                    menuTamanhoAbertoEmMs = agora
+                }
+                desenharMenuTamanho(canvas, agora)
+            } else {
+                estavaAjustandoTamanho = false
+            }
+
+            val animandoEntradaSelecao = selecao != null && agora - selecaoAbertaEmMs < 170L
+            val animandoEntradaTamanho = gesto3.ajustando && agora - menuTamanhoAbertoEmMs < 170L
+            if (temLacoOuSelecao || animandoEntradaSelecao || animandoEntradaTamanho) {
+                postInvalidateOnAnimation()
+            }
         }
 
         private val bola = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1125,7 +1240,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         private val painel = RectF()
 
         /** Mini menu ao lado da ponta: deslizador vertical (escala log) e o valor embaixo. */
-        private fun desenharMenuTamanho(canvas: Canvas) {
+        private fun desenharMenuTamanho(canvas: Canvas, agora: Long) {
             val (_, faixa) = tamanhoDaFerramenta()
             val v = gesto3.valor
             val d = densidade
@@ -1138,6 +1253,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             if (x0 + larg > width - 8f * d) x0 = px - 40f * d - larg
             val y0 = (py - alt / 2f).coerceIn(8f * d, (height - alt - 8f * d).coerceAtLeast(8f * d))
             painel.set(x0, y0, x0 + larg, y0 + alt)
+
+            val tEntrada = ((agora - menuTamanhoAbertoEmMs) / 170f).coerceIn(0f, 1f)
+            val p = interpEntrada.getInterpolation(tEntrada)
+            val esc = 0.90f + 0.10f * p
+            val salvo = canvas.save()
+            canvas.scale(esc, esc, painel.centerX(), painel.centerY())
+
             val raio = raioCard.coerceAtMost(20f * d)
             canvas.drawRoundRect(painel, raio, raio, fundoMenuSombra)
             canvas.drawRoundRect(painel, raio, raio, bordaMenu)
@@ -1155,6 +1277,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
             val rotulo = if (v < 10f) "%.1f".format(java.util.Locale.forLanguageTag("pt-BR"), v) else v.toInt().toString()
             canvas.drawText(rotulo, cx, y0 + alt - 16f * d, textoHud)
+            canvas.restoreToCount(salvo)
         }
 
         private fun desenharLaco(canvas: Canvas) {
@@ -1167,10 +1290,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 i += 2
             }
             caminho.close()
+            canvas.drawPath(caminho, preenchSelecao)
             canvas.drawPath(caminho, tracejado)
         }
 
-        private fun desenharSelecao(canvas: Canvas, sel: Selecao) {
+        private fun desenharSelecao(canvas: Canvas, sel: Selecao, agora: Long) {
             val c = sessao?.cena ?: return
             val delta = deltaVivo
             matrizDelta.setValues(floatArrayOf(delta.a, delta.c, delta.e, delta.b, delta.d, delta.f, 0f, 0f, 1f))
@@ -1227,6 +1351,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val x0 = ((esq + dir) / 2f - total / 2f).coerceIn(0f, max(0f, width - total))
             val fundo = RectF(x0, y0, x0 + total, y0 + altura)
             val raioPilula = raioMenu.coerceAtMost(altura / 2f)
+
+            val tMenu = ((agora - selecaoAbertaEmMs) / 170f).coerceIn(0f, 1f)
+            val pMenu = interpEntrada.getInterpolation(tMenu)
+            val escMenu = 0.90f + 0.10f * pMenu
+            val salvoMenu = canvas.save()
+            canvas.scale(escMenu, escMenu, fundo.centerX(), fundo.centerY())
+
             canvas.drawRoundRect(fundo, raioPilula, raioPilula, fundoMenuSombra)
             canvas.drawRoundRect(fundo, raioPilula, raioPilula, bordaMenu)
 
@@ -1251,6 +1382,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 val ty = r.centerY() - (fm.ascent + fm.descent) / 2f
                 canvas.drawText(b.rotulo, inicioX + tamIcone + espaco, ty, textoBotao)
             }
+            canvas.restoreToCount(salvoMenu)
         }
 
         private fun desenharIconeBotao(canvas: Canvas, b: BotaoSelecao, cx: Float, cy: Float, corItem: Int) {

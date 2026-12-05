@@ -1,9 +1,17 @@
 package br.caderno.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,17 +88,45 @@ interface AcoesDialogoLink {
 
 @Composable
 fun DialogoLink(passo: PassoLink, acoes: AcoesDialogoLink) {
-    when (passo) {
-        is PassoLink.Escolher -> DialogoEscolherDestino(passo.itens, acoes)
-        is PassoLink.CadernoOuLugar -> DialogoCadernoOuLugar(passo, acoes)
-        is PassoLink.Endereco -> DialogoEndereco(passo.inicial, acoes)
+    val tokens = LocalTokensVisual.current
+    Dialog(onDismissRequest = acoes::cancelar) {
+        ConteudoDialogoAnimado {
+            Surface(
+                shape = RoundedCornerShape(tokens.raioDialogo),
+                color = tokens.superficiePainel,
+                contentColor = tokens.textoPrincipal,
+                shadowElevation = tokens.elevacaoFlutuante,
+                border = BorderStroke(tokens.larguraBorda, tokens.borda),
+                modifier = Modifier.widthIn(min = 280.dp, max = 420.dp),
+            ) {
+                AnimatedContent(
+                    targetState = passo,
+                    transitionSpec = {
+                        val avancando = initialState is PassoLink.Escolher && targetState !is PassoLink.Escolher
+                        if (avancando) {
+                            (slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(200)))
+                                .togetherWith(slideOutHorizontally(tween(180)) { -it / 4 } + fadeOut(tween(150)))
+                        } else {
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                        }
+                    },
+                    label = "passoLink",
+                ) { p ->
+                    when (p) {
+                        is PassoLink.Escolher -> ConteudoEscolherDestino(p.itens, acoes)
+                        is PassoLink.CadernoOuLugar -> ConteudoCadernoOuLugar(p, acoes)
+                        is PassoLink.Endereco -> ConteudoEndereco(p.inicial, acoes)
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun DialogoEscolherDestino(itens: List<ItemDestinoLink>, acoes: AcoesDialogoLink) {
+private fun ConteudoEscolherDestino(itens: List<ItemDestinoLink>, acoes: AcoesDialogoLink) {
     val tokens = LocalTokensVisual.current
-    MolduraDialogoLink(
+    MolduraConteudoLink(
         icone = { IconeLink(Modifier.size(22.dp)) },
         titulo = "Inserir link",
         subtitulo = "Para onde o link leva?",
@@ -143,9 +179,9 @@ private fun DialogoEscolherDestino(itens: List<ItemDestinoLink>, acoes: AcoesDia
 }
 
 @Composable
-private fun DialogoCadernoOuLugar(passo: PassoLink.CadernoOuLugar, acoes: AcoesDialogoLink) {
-    MolduraDialogoLink(
-        icone = { IconeCaderno(modifier = Modifier.size(22.dp)) },
+private fun ConteudoCadernoOuLugar(passo: PassoLink.CadernoOuLugar, acoes: AcoesDialogoLink) {
+    MolduraConteudoLink(
+        icone = { IconeCaderno(destaque = true, modifier = Modifier.size(22.dp)) },
         titulo = passo.nome,
         subtitulo = if (passo.atual) "Um link para um lugar deste caderno" else "O link abre o caderno inteiro ou um lugar dele?",
         aoCancelar = acoes::cancelar,
@@ -169,7 +205,7 @@ private fun DialogoCadernoOuLugar(passo: PassoLink.CadernoOuLugar, acoes: AcoesD
 }
 
 @Composable
-private fun DialogoEndereco(inicial: String, acoes: AcoesDialogoLink) {
+private fun ConteudoEndereco(inicial: String, acoes: AcoesDialogoLink) {
     val tokens = LocalTokensVisual.current
     var valor by remember { mutableStateOf(TextFieldValue(inicial, TextRange(0, inicial.length))) }
     val url = Destino.normalizarUrl(valor.text)
@@ -177,17 +213,20 @@ private fun DialogoEndereco(inicial: String, acoes: AcoesDialogoLink) {
     LaunchedEffect(Unit) { foco.requestFocus() }
     val inserir = { if (url != null) acoes.linkWeb(url) }
 
-    MolduraDialogoLink(
+    MolduraConteudoLink(
         icone = { IconeWeb(Modifier.size(22.dp)) },
         titulo = "Endereço da web",
         subtitulo = "O link abre no navegador",
         aoCancelar = acoes::cancelar,
         confirmar = {
+            val interactionInserir = remember { MutableInteractionSource() }
             Button(
                 onClick = inserir,
                 enabled = url != null,
+                interactionSource = interactionInserir,
                 shape = RoundedCornerShape(tokens.raioBotao),
                 colors = ButtonDefaults.buttonColors(containerColor = tokens.acento, contentColor = tokens.sobreAcento),
+                modifier = Modifier.escalaPressionado(interactionInserir, 0.94f),
             ) { Text("Inserir", fontWeight = FontWeight.SemiBold) }
         },
     ) {
@@ -223,9 +262,9 @@ private fun DialogoEndereco(inicial: String, acoes: AcoesDialogoLink) {
     }
 }
 
-/** Moldura dos diálogos de link, no mesmo desenho do diálogo de importar PDF. */
+/** Moldura interna dos diálogos de link, no mesmo desenho do diálogo de importar PDF. */
 @Composable
-private fun MolduraDialogoLink(
+private fun MolduraConteudoLink(
     icone: @Composable () -> Unit,
     titulo: String,
     subtitulo: String,
@@ -235,42 +274,31 @@ private fun MolduraDialogoLink(
 ) {
     val tokens = LocalTokensVisual.current
     val formaIcone = RoundedCornerShape(tokens.raioBotao)
-    Dialog(onDismissRequest = aoCancelar) {
-        Surface(
-            shape = RoundedCornerShape(tokens.raioDialogo),
-            color = tokens.superficiePainel,
-            contentColor = tokens.textoPrincipal,
-            shadowElevation = tokens.elevacaoFlutuante,
-            border = BorderStroke(tokens.larguraBorda, tokens.borda),
-            modifier = Modifier.widthIn(min = 280.dp, max = 420.dp),
-        ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(
-                        Modifier.size(40.dp).clip(formaIcone).background(tokens.containerAcento, formaIcone),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CompositionLocalProvider(LocalContentColor provides tokens.sobreContainerAcento) { icone() }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            titulo,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = tokens.textoPrincipal,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(subtitulo, style = MaterialTheme.typography.bodySmall, color = tokens.textoSecundario)
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { conteudo() }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = aoCancelar) { Text("Cancelar", color = tokens.textoSecundario) }
-                    if (confirmar != null) {
-                        Spacer(Modifier.width(8.dp))
-                        confirmar()
-                    }
-                }
+    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                Modifier.size(40.dp).clip(formaIcone).background(tokens.containerAcento, formaIcone),
+                contentAlignment = Alignment.Center,
+            ) {
+                CompositionLocalProvider(LocalContentColor provides tokens.sobreContainerAcento) { icone() }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    titulo,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textoPrincipal,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(subtitulo, style = MaterialTheme.typography.bodySmall, color = tokens.textoSecundario)
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { conteudo() }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = aoCancelar) { Text("Cancelar", color = tokens.textoSecundario) }
+            if (confirmar != null) {
+                Spacer(Modifier.width(8.dp))
+                confirmar()
             }
         }
     }
@@ -280,13 +308,20 @@ private fun MolduraDialogoLink(
 private fun CartaoOpcaoLink(icone: @Composable () -> Unit, titulo: String, descricao: String, onClick: () -> Unit) {
     val tokens = LocalTokensVisual.current
     val forma = RoundedCornerShape(tokens.raioBotao)
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         Modifier
+            .escalaPressionado(interactionSource, 0.96f)
             .fillMaxWidth()
             .clip(forma)
             .background(tokens.superficieCard, forma)
             .border(tokens.larguraBorda, tokens.borda, forma)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -296,6 +331,9 @@ private fun CartaoOpcaoLink(icone: @Composable () -> Unit, titulo: String, descr
             Text(titulo, style = MaterialTheme.typography.titleSmall, color = tokens.textoPrincipal)
             Spacer(Modifier.size(2.dp))
             Text(descricao, style = MaterialTheme.typography.bodySmall, color = tokens.textoSecundario)
+        }
+        CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario.copy(alpha = 0.65f)) {
+            IconeSetaDireita(Modifier.size(16.dp))
         }
     }
 }

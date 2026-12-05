@@ -1,9 +1,19 @@
 package br.caderno.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +46,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +60,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -70,33 +83,35 @@ fun DialogoAjustes(estado: EstadoApp, acoes: AcoesCanvas, aoFechar: () -> Unit) 
         onDismissRequest = aoFechar,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 560.dp)
-                .heightIn(max = 680.dp),
-            shape = RoundedCornerShape(tokens.raioDialogo),
-            color = tokens.superficiePainel,
-            contentColor = tokens.textoPrincipal,
-            border = BorderStroke(tokens.larguraBorda, tokens.borda),
-            shadowElevation = 16.dp,
-        ) {
-            Column {
-                CabecalhoAjustes(tokens = tokens, aoFechar = aoFechar)
-                HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
+        ConteudoDialogoAnimado {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 560.dp)
+                    .heightIn(max = 680.dp),
+                shape = RoundedCornerShape(tokens.raioDialogo),
+                color = tokens.superficiePainel,
+                contentColor = tokens.textoPrincipal,
+                border = BorderStroke(tokens.larguraBorda, tokens.borda),
+                shadowElevation = 16.dp,
+            ) {
+                Column {
+                    CabecalhoAjustes(tokens = tokens, aoFechar = aoFechar)
+                    HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    SecaoEstiloInterface(estado = estado, tokens = tokens)
-                    SecaoAparencia(estado = estado, tokens = tokens)
-                    SecaoPosicaoBarra(estado = estado, tokens = tokens)
-                    SecaoCaneta(estado = estado, tokens = tokens)
-                    SecaoDiagnostico(estado = estado, acoes = acoes, tokens = tokens, aoFechar = aoFechar)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        SecaoEstiloInterface(estado = estado, tokens = tokens)
+                        SecaoAparencia(estado = estado, tokens = tokens)
+                        SecaoPosicaoBarra(estado = estado, tokens = tokens)
+                        SecaoCaneta(estado = estado, tokens = tokens)
+                        SecaoDiagnostico(estado = estado, acoes = acoes, tokens = tokens, aoFechar = aoFechar)
+                    }
                 }
             }
         }
@@ -169,7 +184,11 @@ private fun TituloSecao(
 @Composable
 private fun SecaoEstiloInterface(estado: EstadoApp, tokens: TokensVisual) {
     Column {
-        TituloSecao("Estilo da interface", tokens)
+        TituloSecao(
+            texto = "Estilo da interface",
+            tokens = tokens,
+            icone = { IconePaleta(Modifier.size(16.dp)) },
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -180,21 +199,33 @@ private fun SecaoEstiloInterface(estado: EstadoApp, tokens: TokensVisual) {
             for (estilo in EstiloVisual.entries) {
                 val selecionado = estado.estiloVisual == estilo
                 val formaCard = RoundedCornerShape(tokens.raioPainel)
+                val interactionSource = remember { MutableInteractionSource() }
+                val corFundo by animateColorAsState(
+                    if (selecionado) tokens.superficieCardAtivo else tokens.superficieCard,
+                    label = "fundoEstilo${estilo.name}",
+                )
+                val corBorda by animateColorAsState(
+                    if (selecionado) tokens.acento else tokens.borda,
+                    label = "bordaEstilo${estilo.name}",
+                )
                 Surface(
                     modifier = Modifier
+                        .escalaPressionado(interactionSource, 0.96f)
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(formaCard)
                         .selectable(
                             selected = selecionado,
+                            interactionSource = interactionSource,
+                            indication = null,
                             role = Role.RadioButton,
                             onClick = { estado.escolherEstiloVisual(estilo) },
                         ),
                     shape = formaCard,
-                    color = if (selecionado) tokens.superficieCardAtivo else tokens.superficieCard,
+                    color = corFundo,
                     border = BorderStroke(
                         width = if (selecionado) 2.dp else tokens.larguraBorda,
-                        color = if (selecionado) tokens.acento else tokens.borda,
+                        color = corBorda,
                     ),
                 ) {
                     Column(
@@ -210,11 +241,16 @@ private fun SecaoEstiloInterface(estado: EstadoApp, tokens: TokensVisual) {
                                     .height(44.dp)
                                     .clip(RoundedCornerShape(tokens.raioBotao.coerceAtMost(12.dp))),
                             )
-                            if (selecionado) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = selecionado,
+                                enter = scaleIn(CadernoMotion.molaIcone) + fadeIn(),
+                                exit = scaleOut() + fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp),
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
                                         .size(18.dp)
                                         .background(tokens.acento, CircleShape),
                                     contentAlignment = Alignment.Center,
@@ -405,7 +441,11 @@ private fun MiniaturaEstilo(
 @Composable
 private fun SecaoAparencia(estado: EstadoApp, tokens: TokensVisual) {
     Column {
-        TituloSecao("Aparência", tokens)
+        TituloSecao(
+            texto = "Aparência",
+            tokens = tokens,
+            icone = { IconeTema(Modifier.size(16.dp)) },
+        )
         val formaContainer = RoundedCornerShape(tokens.raioPainel)
         val formaOpcao = RoundedCornerShape((tokens.raioPainel - 4.dp).coerceAtLeast(4.dp))
         Surface(
@@ -423,19 +463,31 @@ private fun SecaoAparencia(estado: EstadoApp, tokens: TokensVisual) {
             ) {
                 for (modo in ModoTema.entries) {
                     val selecionado = estado.modoTema == modo
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val corFundo by animateColorAsState(
+                        if (selecionado) tokens.containerAcento else Color.Transparent,
+                        label = "fundoTema${modo.name}",
+                    )
+                    val corBorda by animateColorAsState(
+                        if (selecionado) tokens.acento.copy(alpha = 0.55f) else Color.Transparent,
+                        label = "bordaTema${modo.name}",
+                    )
                     Surface(
                         modifier = Modifier
+                            .escalaPressionado(interactionSource, 0.95f)
                             .weight(1f)
                             .heightIn(min = 40.dp)
                             .clip(formaOpcao)
                             .selectable(
                                 selected = selecionado,
+                                interactionSource = interactionSource,
+                                indication = null,
                                 role = Role.RadioButton,
                                 onClick = { estado.escolherModoTema(modo) },
                             ),
                         shape = formaOpcao,
-                        color = if (selecionado) tokens.containerAcento else Color.Transparent,
-                        border = if (selecionado) BorderStroke(1.dp, tokens.acento.copy(alpha = 0.55f)) else null,
+                        color = corFundo,
+                        border = if (selecionado) BorderStroke(1.dp, corBorda) else null,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -444,6 +496,7 @@ private fun SecaoAparencia(estado: EstadoApp, tokens: TokensVisual) {
                         ) {
                             IconeModoTema(
                                 modo = modo,
+                                selecionado = selecionado,
                                 cor = if (selecionado) tokens.acento else tokens.textoSecundario,
                                 modifier = Modifier.size(15.dp),
                             )
@@ -465,47 +518,59 @@ private fun SecaoAparencia(estado: EstadoApp, tokens: TokensVisual) {
 }
 
 @Composable
-private fun IconeModoTema(modo: ModoTema, cor: Color, modifier: Modifier = Modifier) {
+private fun IconeModoTema(modo: ModoTema, selecionado: Boolean, cor: Color, modifier: Modifier = Modifier) {
+    val angulo by animateFloatAsState(
+        targetValue = when {
+            !selecionado -> 0f
+            modo == ModoTema.CLARO -> 30f
+            modo == ModoTema.ESCURO -> -14f
+            else -> 180f
+        },
+        animationSpec = CadernoMotion.molaIcone,
+        label = "rotModoTema",
+    )
     Canvas(modifier) {
         val u = size.minDimension / 24f
-        when (modo) {
-            ModoTema.SISTEMA -> {
-                drawCircle(cor, radius = 7.5f * u, center = Offset(12f * u, 12f * u), style = Stroke(1.8f * u))
-                drawArc(
-                    color = cor,
-                    startAngle = 90f,
-                    sweepAngle = 180f,
-                    useCenter = true,
-                    topLeft = Offset(4.5f * u, 4.5f * u),
-                    size = Size(15f * u, 15f * u),
-                )
-            }
-
-            ModoTema.CLARO -> {
-                drawCircle(cor, radius = 4f * u, center = Offset(12f * u, 12f * u), style = Stroke(1.8f * u))
-                for (i in 0 until 8) {
-                    val ang = (i * PI / 4.0).toFloat()
-                    val cx = 12f * u
-                    val cy = 12f * u
-                    drawLine(
+        rotate(angulo, pivot = Offset(12f * u, 12f * u)) {
+            when (modo) {
+                ModoTema.SISTEMA -> {
+                    drawCircle(cor, radius = 7.5f * u, center = Offset(12f * u, 12f * u), style = Stroke(1.8f * u))
+                    drawArc(
                         color = cor,
-                        start = Offset(cx + cos(ang) * 6.5f * u, cy + sin(ang) * 6.5f * u),
-                        end = Offset(cx + cos(ang) * 9f * u, cy + sin(ang) * 9f * u),
-                        strokeWidth = 1.8f * u,
-                        cap = StrokeCap.Round,
+                        startAngle = 90f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = Offset(4.5f * u, 4.5f * u),
+                        size = Size(15f * u, 15f * u),
                     )
                 }
-            }
 
-            ModoTema.ESCURO -> {
-                val exterior = Path().apply {
-                    addOval(Rect(4.5f * u, 4.5f * u, 19.5f * u, 19.5f * u))
+                ModoTema.CLARO -> {
+                    drawCircle(cor, radius = 4f * u, center = Offset(12f * u, 12f * u), style = Stroke(1.8f * u))
+                    for (i in 0 until 8) {
+                        val ang = (i * PI / 4.0).toFloat()
+                        val cx = 12f * u
+                        val cy = 12f * u
+                        drawLine(
+                            color = cor,
+                            start = Offset(cx + cos(ang) * 6.5f * u, cy + sin(ang) * 6.5f * u),
+                            end = Offset(cx + cos(ang) * 9f * u, cy + sin(ang) * 9f * u),
+                            strokeWidth = 1.8f * u,
+                            cap = StrokeCap.Round,
+                        )
+                    }
                 }
-                val recorte = Path().apply {
-                    addOval(Rect(9.5f * u, 3f * u, 21.5f * u, 15f * u))
+
+                ModoTema.ESCURO -> {
+                    val exterior = Path().apply {
+                        addOval(Rect(4.5f * u, 4.5f * u, 19.5f * u, 19.5f * u))
+                    }
+                    val recorte = Path().apply {
+                        addOval(Rect(9.5f * u, 3f * u, 21.5f * u, 15f * u))
+                    }
+                    val lua = Path.combine(PathOperation.Difference, exterior, recorte)
+                    drawPath(lua, cor)
                 }
-                val lua = Path.combine(PathOperation.Difference, exterior, recorte)
-                drawPath(lua, cor)
             }
         }
     }
@@ -514,7 +579,11 @@ private fun IconeModoTema(modo: ModoTema, cor: Color, modifier: Modifier = Modif
 @Composable
 private fun SecaoPosicaoBarra(estado: EstadoApp, tokens: TokensVisual) {
     Column {
-        TituloSecao("Posição da barra", tokens)
+        TituloSecao(
+            texto = "Posição da barra",
+            tokens = tokens,
+            icone = { IconeLayoutBarra(Modifier.size(16.dp)) },
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -524,6 +593,15 @@ private fun SecaoPosicaoBarra(estado: EstadoApp, tokens: TokensVisual) {
             for (layout in LayoutBarra.entries) {
                 val selecionado = estado.layoutBarra == layout
                 val formaCard = RoundedCornerShape(tokens.raioPainel)
+                val interactionSource = remember { MutableInteractionSource() }
+                val corFundo by animateColorAsState(
+                    if (selecionado) tokens.superficieCardAtivo else tokens.superficieCard,
+                    label = "fundoPosicao${layout.name}",
+                )
+                val corBorda by animateColorAsState(
+                    if (selecionado) tokens.acento else tokens.borda,
+                    label = "bordaPosicao${layout.name}",
+                )
                 val rotuloCurto = when (layout) {
                     LayoutBarra.TOPO -> "Topo"
                     LayoutBarra.FLUTUANTE -> "Flutuante"
@@ -533,19 +611,22 @@ private fun SecaoPosicaoBarra(estado: EstadoApp, tokens: TokensVisual) {
 
                 Surface(
                     modifier = Modifier
+                        .escalaPressionado(interactionSource, 0.95f)
                         .weight(1f)
                         .clip(formaCard)
                         .semantics { contentDescription = layout.rotulo }
                         .selectable(
                             selected = selecionado,
+                            interactionSource = interactionSource,
+                            indication = null,
                             role = Role.RadioButton,
                             onClick = { estado.escolherLayoutBarra(layout) },
                         ),
                     shape = formaCard,
-                    color = if (selecionado) tokens.superficieCardAtivo else tokens.superficieCard,
+                    color = corFundo,
                     border = BorderStroke(
                         width = if (selecionado) 2.dp else tokens.larguraBorda,
-                        color = if (selecionado) tokens.acento else tokens.borda,
+                        color = corBorda,
                     ),
                 ) {
                     Column(
@@ -692,23 +773,37 @@ private fun SecaoCaneta(estado: EstadoApp, tokens: TokensVisual) {
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
+                    val formaPilula = RoundedCornerShape(50)
                     for ((gatilho, acao) in gestos) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = gatilho,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = tokens.textoPrincipal,
-                            )
-                            Text(
-                                text = acao,
-                                fontSize = 12.sp,
-                                color = tokens.textoSecundario,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(formaPilula)
+                                    .background(tokens.superficiePainel, formaPilula)
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = gatilho,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = tokens.textoPrincipal,
+                                )
+                            }
+                            AnimatedContent(
+                                targetState = acao,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
+                                label = "acaoCaneta_$gatilho",
+                            ) { textoAcao ->
+                                Text(
+                                    text = textoAcao,
+                                    fontSize = 12.sp,
+                                    color = tokens.textoSecundario,
+                                )
+                            }
                         }
                     }
                 }
@@ -725,7 +820,11 @@ private fun SecaoDiagnostico(
     aoFechar: () -> Unit,
 ) {
     Column {
-        TituloSecao("Diagnóstico", tokens)
+        TituloSecao(
+            texto = "Diagnóstico",
+            tokens = tokens,
+            icone = { IconeDiagnostico(Modifier.size(16.dp)) },
+        )
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(tokens.raioPainel),
