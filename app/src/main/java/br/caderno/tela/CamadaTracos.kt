@@ -3,7 +3,6 @@ package br.caderno.tela
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RenderNode
@@ -18,6 +17,7 @@ import br.caderno.modelo.Imagem
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Traco
 import br.caderno.ui.Fundo
+import br.caderno.ui.PapelFundo
 import kotlin.math.floor
 import kotlin.math.max
 
@@ -57,6 +57,15 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     var fundo = Fundo.LISO
         set(v) { field = v; invalidate() }
 
+    var papel = PapelFundo.BRANCO
+        set(v) {
+            field = v
+            setBackgroundColor(v.corPapel)
+            tracoFundo.color = v.corPonto
+            tracoLinha.color = v.corLinha
+            invalidate()
+        }
+
     /** true durante pan/pinça: não regrava blocos por causa do zoom (só no fim do gesto). */
     var navegando = false
         set(v) {
@@ -71,11 +80,11 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     var tracosNaTela = 0; private set
     var msUltimoQuadro = 0f; private set
 
-    private val tracoFundo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCFD4DA.toInt(); strokeWidth = 1f }
-    private val tracoLinha = Paint().apply { color = 0xFFDCE3EA.toInt(); strokeWidth = 1f }
+    private val tracoFundo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = papel.corPonto; strokeWidth = 1f }
+    private val tracoLinha = Paint().apply { color = papel.corLinha; strokeWidth = 1f }
 
     init {
-        setBackgroundColor(Color.WHITE)
+        setBackgroundColor(papel.corPapel)
     }
 
     /** Troca o caderno desenhado; [novaTinta] vem já com as malhas preparadas no carregamento. */

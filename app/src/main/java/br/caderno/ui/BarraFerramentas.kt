@@ -1,35 +1,43 @@
 package br.caderno.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,9 +47,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Switch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -51,10 +56,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -65,7 +70,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,53 +104,81 @@ fun BarraFerramentas(
     aoArrastar: (dx: Float, dy: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = LocalTokensVisual.current
     var mostrarAjustes by remember { mutableStateOf(false) }
     val abrirAjustes = { mostrarAjustes = true }
-    val fundoBarra = MaterialTheme.colorScheme.surfaceContainer
-    val forma = RoundedCornerShape(24.dp)
+    val formaFlutuante = RoundedCornerShape(tokens.raioBarraFlutuante)
+    val espacoItens = if (tokens.densidadeCompacta) 2.dp else 4.dp
+
     val base = when {
-        flutuante -> modifier.padding(8.dp).shadow(6.dp, forma).background(fundoBarra, forma).clip(forma)
-        vertical -> modifier.fillMaxHeight().background(fundoBarra)
-        else -> modifier.fillMaxWidth().background(fundoBarra)
+        flutuante -> modifier
+            .padding(8.dp)
+            .shadow(tokens.elevacaoFlutuante, formaFlutuante)
+            .clip(formaFlutuante)
+            .background(tokens.superficieBarraFlutuante, formaFlutuante)
+            .border(tokens.larguraBorda, tokens.borda, formaFlutuante)
+        vertical -> modifier
+            .fillMaxHeight()
+            .background(tokens.superficieBarra)
+        else -> modifier
+            .fillMaxWidth()
+            .background(tokens.superficieBarra)
     }
 
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
         when {
             vertical -> Column(
-                base.verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 6.dp),
+                base
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        horizontal = if (tokens.densidadeCompacta) 4.dp else 6.dp,
+                        vertical = if (tokens.densidadeCompacta) 6.dp else 8.dp,
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(espacoItens),
             ) {
                 if (flutuante) AlcaArrastar(vertical = true, aoArrastar = aoArrastar)
-                Itens(estado, acoes, vertical = true, abrirAjustes = abrirAjustes)
+                Itens(estado, acoes, vertical = true, flutuante = flutuante, abrirAjustes = abrirAjustes)
                 if (estado.diagnostico) {
                     TextoDiagnostico(estado.textoDiagnostico, Modifier.widthIn(max = 88.dp).padding(top = 4.dp), 9)
                 }
             }
 
             flutuante -> Row(
-                base.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                base
+                    .horizontalScroll(rememberScrollState())
+                    .padding(
+                        horizontal = if (tokens.densidadeCompacta) 6.dp else 8.dp,
+                        vertical = if (tokens.densidadeCompacta) 4.dp else 6.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(espacoItens),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AlcaArrastar(vertical = false, aoArrastar = aoArrastar)
-                Itens(estado, acoes, vertical = false, abrirAjustes = abrirAjustes)
+                Itens(estado, acoes, vertical = false, flutuante = true, abrirAjustes = abrirAjustes)
                 if (estado.diagnostico) {
                     TextoDiagnostico(estado.textoDiagnostico, Modifier.widthIn(max = 220.dp).padding(start = 4.dp), 10)
                 }
             }
 
-            else -> Column(base.padding(horizontal = 8.dp, vertical = 2.dp)) {
+            else -> Column(base) {
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(
+                            horizontal = if (tokens.densidadeCompacta) 6.dp else 10.dp,
+                            vertical = if (tokens.densidadeCompacta) 4.dp else 6.dp,
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(espacoItens),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Itens(estado, acoes, vertical = false, abrirAjustes = abrirAjustes)
+                    Itens(estado, acoes, vertical = false, flutuante = false, abrirAjustes = abrirAjustes)
                 }
                 if (estado.diagnostico) {
-                    TextoDiagnostico(estado.textoDiagnostico, Modifier.padding(start = 4.dp, bottom = 2.dp), 12)
+                    TextoDiagnostico(estado.textoDiagnostico, Modifier.padding(start = 10.dp, bottom = 4.dp), 11)
                 }
+                HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
             }
         }
     }
@@ -154,67 +188,181 @@ fun BarraFerramentas(
 
 /** Os botões, na ordem da barra; servem tanto dentro de Row quanto de Column. */
 @Composable
-private fun Itens(estado: EstadoApp, acoes: AcoesCanvas, vertical: Boolean, abrirAjustes: () -> Unit) {
+private fun Itens(
+    estado: EstadoApp,
+    acoes: AcoesCanvas,
+    vertical: Boolean,
+    flutuante: Boolean,
+    abrirAjustes: () -> Unit,
+) {
     BotaoBarra(aoTocar = acoes::abrirArvore, descricao = "Cadernos") { IconeMenu() }
+    if (!vertical && !flutuante) {
+        ChipCadernoAtual(nome = estado.nomeCadernoAtual, aoTocar = acoes::abrirArvore)
+    }
     Separador(vertical)
-    for (g in TipoPincel.GRUPOS) BotaoPincel(estado, g)
+    for (g in TipoPincel.GRUPOS) BotaoPincel(estado, g, vertical)
     Separador(vertical)
-    BotoesEspessura(estado)
+    BotoesEspessura(estado, vertical)
     Separador(vertical)
     BotaoCor(estado, acoes)
-    BotaoBorracha(estado)
+    BotaoBorracha(estado, vertical)
     BotaoBarra(
         aoTocar = { estado.ferramenta = Ferramenta.LACO },
         selecionado = estado.ferramenta == Ferramenta.LACO,
-    ) { Rotulo("Selecionar") }
+        descricao = "Selecionar",
+    ) { IconeLaco() }
     BotaoInserir(acoes)
     Separador(vertical)
     BotaoBarra(aoTocar = acoes::desfazer, habilitado = estado.podeDesfazer, descricao = "Desfazer") {
-        IconeSeta(paraTras = true)
+        IconeDesfazer()
     }
     BotaoBarra(aoTocar = acoes::refazer, habilitado = estado.podeRefazer, descricao = "Refazer") {
-        IconeSeta(paraTras = false)
+        IconeRefazer()
+    }
+    BotaoBarra(aoTocar = { estado.modoFoco = true }, descricao = "Modo foco") {
+        IconeFoco(expandir = false)
     }
     MenuMais(estado, acoes, abrirAjustes)
+}
+
+@Composable
+private fun ChipCadernoAtual(nome: String, aoTocar: () -> Unit) {
+    val tokens = LocalTokensVisual.current
+    val forma = RoundedCornerShape(tokens.raioBotao)
+    Row(
+        Modifier
+            .widthIn(max = 180.dp)
+            .heightIn(min = if (tokens.densidadeCompacta) 34.dp else 36.dp)
+            .clip(forma)
+            .background(tokens.superficieCard, forma)
+            .border(tokens.larguraBorda, tokens.borda, forma)
+            .clickable(role = Role.Button, onClick = aoTocar)
+            .semantics { contentDescription = "Caderno atual: $nome" }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        IconeCaderno(destaque = false, alfa = 0.85f, modifier = Modifier.size(16.dp))
+        Text(
+            text = nome,
+            style = MaterialTheme.typography.labelLarge,
+            color = tokens.textoPrincipal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 // --- Pincéis ---
 
 /**
  * Botão de um pincel ([grupo]). Com mais de uma variante (Caneta: com pressão ou marcador; Lápis:
- * com ou sem pressão), mostra a escolhida embaixo, e tocar de novo abre a escolha.
+ * com ou sem pressão), mostra indicação discreta da variante e tocar de novo abre a escolha.
  */
 @Composable
-private fun BotaoPincel(estado: EstadoApp, grupo: TipoPincel) {
+private fun BotaoPincel(estado: EstadoApp, grupo: TipoPincel, vertical: Boolean) {
+    val tokens = LocalTokensVisual.current
     var aberto by remember { mutableStateOf(false) }
     val variantes = grupo.variantes
     val selecionado = estado.ferramenta == Ferramenta.CANETA && estado.pincel.grupo == grupo
-    val atual = estado.varianteDe[grupo] ?: grupo
+    val atual = estado.varianteDe[grupo] ?: grupo.variantePadrao
+    val corTinta = corDoPincel(estado.cor, atual)
+    val descricao = if (variantes.size > 1) "${grupo.rotulo}: ${atual.rotuloVariante}" else grupo.rotulo
+
     Box {
         BotaoBarra(
             aoTocar = { if (selecionado && variantes.size > 1) aberto = true else estado.escolherGrupo(grupo) },
             selecionado = selecionado,
+            descricao = descricao,
         ) {
             if (variantes.size > 1) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Rotulo(grupo.rotulo)
-                    Text(atual.rotuloVariante, fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconePincel(atual, corTinta, Modifier.size(22.dp))
+                        MicroSetaMenu(alpha = if (selecionado) 0.9f else 0.5f)
+                    }
+                    if (selecionado || !vertical) {
+                        Text(
+                            text = atual.rotuloVariante,
+                            fontSize = if (vertical) 8.5.sp else 9.sp,
+                            lineHeight = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = LocalContentColor.current.copy(alpha = if (selecionado) 0.9f else 0.68f),
+                            modifier = if (vertical) Modifier.widthIn(max = 48.dp) else Modifier,
+                        )
+                    }
                 }
             } else {
-                Rotulo(grupo.rotulo)
+                IconePincel(atual, corTinta, Modifier.size(22.dp))
             }
         }
         if (variantes.size > 1) {
-            DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text(grupo.rotulo, style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (v in variantes) {
-                            FilterChip(
-                                selected = estado.pincel == v,
-                                onClick = { estado.escolherPincel(v); aberto = false },
-                                label = { Text(v.rotuloVariante.replaceFirstChar { it.uppercase() }) },
-                            )
+            MenuEstilizado(expanded = aberto, onDismissRequest = { aberto = false }) {
+                Column(
+                    Modifier
+                        .widthIn(min = 220.dp, max = 264.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = grupo.rotulo,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.textoSecundario,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                    for (v in variantes) {
+                        val ativo = estado.pincel == v
+                        val formaItem = RoundedCornerShape(tokens.raioBotao)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(formaItem)
+                                .background(if (ativo) tokens.superficieCardAtivo else tokens.superficieCard, formaItem)
+                                .border(
+                                    width = if (ativo) 1.2.dp else tokens.larguraBorda,
+                                    color = if (ativo) tokens.acento else tokens.borda,
+                                    shape = formaItem,
+                                )
+                                .clickable(role = Role.RadioButton) {
+                                    estado.escolherPincel(v)
+                                    aberto = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CompositionLocalProvider(
+                                LocalContentColor provides if (ativo) tokens.sobreContainerAcento else tokens.textoPrincipal,
+                            ) {
+                                IconePincel(v, corDoPincel(estado.cor, v), Modifier.size(22.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = v.rotulo,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (ativo) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (ativo) tokens.sobreContainerAcento else tokens.textoPrincipal,
+                                )
+                                if (v.rotuloVariante.isNotEmpty()) {
+                                    Text(
+                                        text = v.rotuloVariante.replaceFirstChar { it.uppercase() },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (ativo) tokens.sobreContainerAcento.copy(alpha = 0.82f) else tokens.textoSecundario,
+                                    )
+                                }
+                            }
+                            if (ativo) {
+                                CompositionLocalProvider(LocalContentColor provides tokens.acento) {
+                                    IconeCheck(Modifier.size(16.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -226,69 +374,217 @@ private fun BotaoPincel(estado: EstadoApp, grupo: TipoPincel) {
 // --- Espessura ---
 
 @Composable
-private fun BotoesEspessura(estado: EstadoApp) {
+private fun BotoesEspessura(estado: EstadoApp, vertical: Boolean) {
+    val tokens = LocalTokensVisual.current
     val pincel = estado.pincel
     val lista = estado.tamanhos.getValue(pincel)
     val escolhido = estado.indiceTamanho.getValue(pincel)
     var aberto by remember { mutableStateOf(false) }
-    for (i in 0..2) {
-        Box {
-            BotaoBarra(
-                aoTocar = { if (i == escolhido) aberto = true else estado.escolherIndiceTamanho(i) },
-                selecionado = i == escolhido,
-                descricao = "Espessura ${i + 1}: ${formatarDp(lista[i])}",
-            ) { BolinhaTamanho(lista[i], pincel, estado.cor) }
-            if (i == escolhido) {
-                DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-                    PainelEspessura(estado, i)
+
+    val formaGrupo = RoundedCornerShape(tokens.raioBotao)
+    val padGrupo = if (tokens.densidadeCompacta) 2.dp else 3.dp
+    val espaco = if (tokens.densidadeCompacta) 1.dp else 2.dp
+    val tamItem = if (tokens.densidadeCompacta) 36.dp else 38.dp
+    val formaItem = RoundedCornerShape((tokens.raioBotao - 3.dp).coerceAtLeast(5.dp))
+
+    Box {
+        val botoes: @Composable () -> Unit = {
+            for (i in 0..2) {
+                val selecionado = i == escolhido
+                val fundoItem by animateColorAsState(
+                    targetValue = if (selecionado) tokens.superficieCardAtivo else Color.Transparent,
+                    label = "fundoEspessura$i",
+                )
+                Box(
+                    Modifier
+                        .size(tamItem)
+                        .clip(formaItem)
+                        .background(fundoItem, formaItem)
+                        .clickable(role = Role.Button) {
+                            if (selecionado) aberto = true else estado.escolherIndiceTamanho(i)
+                        }
+                        .semantics { contentDescription = "Espessura ${i + 1}: ${formatarDp(lista[i])}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BolinhaTamanho(
+                        tamanho = lista[i],
+                        pincel = pincel,
+                        cor = estado.cor,
+                        selecionado = selecionado,
+                        corAnel = tokens.acento,
+                    )
                 }
             }
+        }
+
+        val containerMod = Modifier
+            .clip(formaGrupo)
+            .background(tokens.superficieCard, formaGrupo)
+            .border(tokens.larguraBorda, tokens.borda, formaGrupo)
+            .padding(padGrupo)
+
+        if (vertical) {
+            Column(
+                containerMod,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(espaco),
+            ) { botoes() }
+        } else {
+            Row(
+                containerMod,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(espaco),
+            ) { botoes() }
+        }
+
+        MenuEstilizado(expanded = aberto, onDismissRequest = { aberto = false }) {
+            PainelEspessura(estado)
         }
     }
 }
 
 /** Bolinha na cor atual com diâmetro proporcional à espessura (raiz, para os finos não sumirem). */
 @Composable
-private fun BolinhaTamanho(tamanho: Float, pincel: TipoPincel, cor: Int) {
+private fun BolinhaTamanho(
+    tamanho: Float,
+    pincel: TipoPincel,
+    cor: Int,
+    selecionado: Boolean,
+    corAnel: Color,
+    tamanhoCanvas: Dp = 28.dp,
+    diametroMaximoDp: Float = 18f,
+) {
+    val tokens = LocalTokensVisual.current
     val maximo = EstadoApp.faixaTamanho(pincel).endInclusive
-    val diametro = (sqrt(tamanho / maximo) * 26f).coerceIn(3f, 26f).dp
+    val diametro = (sqrt(tamanho / maximo) * diametroMaximoDp).coerceIn(3f, diametroMaximoDp).dp
     val corCompose = corDoPincel(cor, pincel)
-    val contorno = LocalContentColor.current.copy(alpha = 0.35f)
-    Canvas(Modifier.size(28.dp)) {
+    val contorno = tokens.textoSecundario.copy(alpha = 0.45f)
+    val precisaContorno = corCompose.luminance() > 0.8f || (tokens.escuro && corCompose.luminance() < 0.08f)
+
+    Canvas(Modifier.size(tamanhoCanvas)) {
         val r = diametro.toPx() / 2f
         drawCircle(corCompose, r)
-        if (corCompose.luminance() > 0.8f) drawCircle(contorno, r, style = Stroke(1.dp.toPx()))
+        if (precisaContorno) drawCircle(contorno, r, style = Stroke(1.dp.toPx()))
+        if (selecionado) {
+            drawCircle(corAnel, size.minDimension / 2f - 1.5.dp.toPx(), style = Stroke(1.8.dp.toPx()))
+        }
     }
 }
 
 @Composable
-private fun PainelEspessura(estado: EstadoApp, indice: Int) {
+private fun PainelEspessura(estado: EstadoApp) {
+    val tokens = LocalTokensVisual.current
     val pincel = estado.pincel
+    val lista = estado.tamanhos.getValue(pincel)
+    val indice = estado.indiceTamanho.getValue(pincel)
     val faixa = EstadoApp.faixaTamanho(pincel)
-    val valor = estado.tamanhos.getValue(pincel)[indice]
-    Column(Modifier.width(300.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("${pincel.rotulo}: espessura ${indice + 1}", style = MaterialTheme.typography.titleSmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Slider(
-                value = valor,
-                onValueChange = { estado.ajustarTamanho(indice, (it * 2f).roundToInt() / 2f) },
-                valueRange = faixa,
+    val valor = lista[indice]
+    val formaCard = RoundedCornerShape(tokens.raioBotao)
+    val corPapel = Color(estado.papel.corPapel)
+
+    Column(
+        Modifier
+            .width(316.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
+                IconePincel(pincel, corDoPincel(estado.cor, pincel), Modifier.size(20.dp))
+            }
+            Text(
+                text = pincel.rotulo,
+                style = MaterialTheme.typography.titleSmall,
+                color = tokens.textoPrincipal,
                 modifier = Modifier.weight(1f),
             )
-            Text(formatarDp(valor), Modifier.width(60.dp), textAlign = TextAlign.End)
+            BadgeValorDp(formatarDp(valor))
         }
-        PreviaTraco(valor, pincel, estado.cor, Modifier.fillMaxWidth().height(56.dp))
-        if (pincel.usaPressao) {
-            Spacer(Modifier.height(8.dp))
-            Text("Sensibilidade à pressão", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (s in Sensibilidade.entries) {
-                    FilterChip(
-                        selected = estado.sensibilidade == s,
-                        onClick = { estado.escolherSensibilidade(s) },
-                        label = { Text(s.rotulo) },
+
+        // Fileira dos 3 atalhos clicáveis (permite alternar e ajustar qualquer um sem fechar o menu)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (i in 0..2) {
+                val ativo = i == indice
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(formaCard)
+                        .background(if (ativo) tokens.superficieCardAtivo else tokens.superficieCard, formaCard)
+                        .border(
+                            width = if (ativo) 1.4.dp else tokens.larguraBorda,
+                            color = if (ativo) tokens.acento else tokens.borda,
+                            shape = formaCard,
+                        )
+                        .clickable(role = Role.RadioButton) { estado.escolherIndiceTamanho(i) }
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    BolinhaTamanho(
+                        tamanho = lista[i],
+                        pincel = pincel,
+                        cor = estado.cor,
+                        selecionado = false,
+                        corAnel = tokens.acento,
+                        tamanhoCanvas = 16.dp,
+                        diametroMaximoDp = 12f,
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = formatarDpCurto(lista[i]),
+                        fontFamily = if (tokens.usarMonoNumeros) FontFamily.Monospace else FontFamily.Default,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (ativo) tokens.sobreContainerAcento else tokens.textoPrincipal,
+                        maxLines = 1,
                     )
                 }
+            }
+        }
+
+        // Prévia da onda sobre o papel do caderno
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .clip(formaCard)
+                .background(corPapel, formaCard)
+                .border(tokens.larguraBorda, tokens.borda, formaCard),
+        ) {
+            PreviaTraco(valor, pincel, estado.cor, Modifier.matchParentSize())
+        }
+
+        Slider(
+            value = valor,
+            onValueChange = { estado.ajustarTamanho(indice, (it * 2f).roundToInt() / 2f) },
+            valueRange = faixa,
+            colors = SliderDefaults.colors(
+                thumbColor = tokens.acento,
+                activeTrackColor = tokens.acento,
+                inactiveTrackColor = tokens.borda,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (pincel.usaPressao) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Sensibilidade à pressão",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.textoSecundario,
+                )
+                SeletorSegmentado(
+                    opcoes = Sensibilidade.entries,
+                    selecionado = estado.sensibilidade,
+                    rotulo = { it.rotulo },
+                    aoSelecionar = estado::escolherSensibilidade,
+                )
             }
         }
     }
@@ -300,7 +596,7 @@ private fun PreviaTraco(tamanho: Float, pincel: TipoPincel, cor: Int, modifier: 
     val corCompose = corDoPincel(cor, pincel)
     Canvas(modifier) {
         val largura = tamanho.dp.toPx().coerceAtMost(size.height)
-        val margem = largura / 2f + 4.dp.toPx()
+        val margem = largura / 2f + 8.dp.toPx()
         val amplitude = ((size.height - largura) / 2f).coerceIn(0f, 10.dp.toPx())
         val meio = size.height / 2f
         val caminho = Path()
@@ -319,9 +615,12 @@ private fun PreviaTraco(tamanho: Float, pincel: TipoPincel, cor: Int, modifier: 
 
 @Composable
 private fun BotaoCor(estado: EstadoApp, acoes: AcoesCanvas) {
+    val tokens = LocalTokensVisual.current
     val posicao = remember { Guardado<LayoutCoordinates>() }
-    val contorno = LocalContentColor.current.copy(alpha = 0.35f)
     val cor = Color(estado.cor)
+    val corSeparacao = tokens.superficieBarra
+    val corAnelExterno = tokens.bordaForte.copy(alpha = 0.8f)
+
     BotaoBarra(
         aoTocar = {
             // Mede na hora do toque: a barra flutuante pode ter andado desde o último layout.
@@ -336,8 +635,9 @@ private fun BotaoCor(estado: EstadoApp, acoes: AcoesCanvas) {
     ) {
         Canvas(Modifier.size(26.dp)) {
             val r = size.minDimension / 2f
-            drawCircle(cor, r)
-            drawCircle(contorno, r - 0.75.dp.toPx(), style = Stroke(1.5.dp.toPx()))
+            drawCircle(cor, r - 2.8.dp.toPx())
+            drawCircle(corSeparacao, r - 1.7.dp.toPx(), style = Stroke(1.6.dp.toPx()))
+            drawCircle(corAnelExterno, r - 0.7.dp.toPx(), style = Stroke(1.3.dp.toPx()))
         }
     }
 }
@@ -345,25 +645,40 @@ private fun BotaoCor(estado: EstadoApp, acoes: AcoesCanvas) {
 // --- Borracha ---
 
 @Composable
-private fun BotaoBorracha(estado: EstadoApp) {
+private fun BotaoBorracha(estado: EstadoApp, vertical: Boolean) {
     var aberto by remember { mutableStateOf(false) }
     val selecionada = estado.ferramenta == Ferramenta.BORRACHA
+    val rotuloModo = if (estado.modoBorracha == ModoBorracha.INTEIRO) "traço" else "parcial"
+
     Box {
         BotaoBarra(
             aoTocar = { if (selecionada) aberto = true else estado.ferramenta = Ferramenta.BORRACHA },
             selecionado = selecionada,
+            descricao = "Borracha ($rotuloModo)",
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Rotulo("Borracha")
-                Text(
-                    if (estado.modoBorracha == ModoBorracha.INTEIRO) "traço" else "parcial",
-                    fontSize = 10.sp,
-                    lineHeight = 11.sp,
-                    maxLines = 1,
-                )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    IconeBorracha(estado.modoBorracha == ModoBorracha.INTEIRO, Modifier.size(22.dp))
+                    if (selecionada) MicroSetaMenu(alpha = 0.9f)
+                }
+                if (selecionada) {
+                    Text(
+                        text = rotuloModo,
+                        fontSize = if (vertical) 8.5.sp else 9.sp,
+                        lineHeight = 10.sp,
+                        maxLines = 1,
+                        color = LocalContentColor.current.copy(alpha = 0.88f),
+                    )
+                }
             }
         }
-        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+        MenuEstilizado(expanded = aberto, onDismissRequest = { aberto = false }) {
             PainelBorracha(estado)
         }
     }
@@ -371,46 +686,124 @@ private fun BotaoBorracha(estado: EstadoApp) {
 
 @Composable
 private fun PainelBorracha(estado: EstadoApp) {
+    val tokens = LocalTokensVisual.current
     val faixa = EstadoApp.FAIXA_BORRACHA
-    Column(Modifier.width(300.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Borracha", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (m in ModoBorracha.entries) {
-                FilterChip(
-                    selected = estado.modoBorracha == m,
-                    onClick = { estado.escolherModoBorracha(m) },
-                    label = { Text(m.rotulo) },
-                )
+    val formaCard = RoundedCornerShape(tokens.raioBotao)
+    val corPapel = Color(estado.papel.corPapel)
+    val corCirculo = if (corPapel.luminance() < 0.5f) {
+        Color.White.copy(alpha = 0.75f)
+    } else {
+        Color(0xFF18181B).copy(alpha = 0.6f)
+    }
+
+    Column(
+        Modifier
+            .width(316.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
+                IconeBorracha(estado.modoBorracha == ModoBorracha.INTEIRO, Modifier.size(20.dp))
             }
+            Text(
+                text = "Borracha",
+                style = MaterialTheme.typography.titleSmall,
+                color = tokens.textoPrincipal,
+                modifier = Modifier.weight(1f),
+            )
+            BadgeValorDp(formatarDp(estado.tamanhoBorracha))
         }
+
+        SeletorSegmentado(
+            opcoes = listOf(ModoBorracha.PARCIAL, ModoBorracha.INTEIRO),
+            selecionado = estado.modoBorracha,
+            rotulo = { it.rotulo },
+            aoSelecionar = estado::escolherModoBorracha,
+        )
+
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(value = estado.borrachaPelaPressao, role = Role.Switch, onValueChange = estado::escolherBorrachaPelaPressao),
+                .clip(formaCard)
+                .background(tokens.superficieCard, formaCard)
+                .border(tokens.larguraBorda, tokens.borda, formaCard)
+                .toggleable(
+                    value = estado.borrachaPelaPressao,
+                    role = Role.Switch,
+                    onValueChange = estado::escolherBorrachaPelaPressao,
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Tamanho pela pressão", Modifier.weight(1f))
-            Switch(checked = estado.borrachaPelaPressao, onCheckedChange = null)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Tamanho pela pressão",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textoPrincipal,
+                )
+                Text(
+                    text = "Varia o diâmetro conforme a força na caneta",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textoSecundario,
+                )
+            }
+            Switch(
+                checked = estado.borrachaPelaPressao,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = tokens.sobreAcento,
+                    checkedTrackColor = tokens.acento,
+                ),
+            )
         }
-        Text(
-            if (estado.borrachaPelaPressao) "Tamanho máximo (apertando forte)" else "Tamanho",
-            style = MaterialTheme.typography.labelLarge,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = if (estado.borrachaPelaPressao) "Tamanho máximo (pressão forte)" else "Tamanho",
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textoSecundario,
+            )
             Slider(
                 value = estado.tamanhoBorracha,
                 onValueChange = { estado.ajustarTamanhoBorracha(it.roundToInt().toFloat()) },
                 valueRange = faixa,
-                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = tokens.acento,
+                    activeTrackColor = tokens.acento,
+                    inactiveTrackColor = tokens.borda,
+                ),
+                modifier = Modifier.fillMaxWidth(),
             )
-            Text(formatarDp(estado.tamanhoBorracha), Modifier.width(60.dp), textAlign = TextAlign.End)
         }
-        // Prévia em tamanho real: o círculo que a borracha mostra na tela.
-        val contorno = LocalContentColor.current.copy(alpha = 0.6f)
-        Box(Modifier.fillMaxWidth().height(faixa.endInclusive.dp + 8.dp), contentAlignment = Alignment.Center) {
+
+        // Prévia em tamanho real (1:1): círculo na cor contrastante sobre o papel do caderno.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(faixa.endInclusive.dp + 16.dp)
+                .clip(formaCard)
+                .background(corPapel, formaCard)
+                .border(tokens.larguraBorda, tokens.borda, formaCard),
+            contentAlignment = Alignment.Center,
+        ) {
+            val pelaPressao = estado.borrachaPelaPressao
             Canvas(Modifier.size(estado.tamanhoBorracha.dp)) {
-                drawCircle(contorno, size.minDimension / 2f - 0.5.dp.toPx(), style = Stroke(1.dp.toPx()))
+                val raioExterno = (size.minDimension / 2f - 0.75.dp.toPx()).coerceAtLeast(1f)
+                drawCircle(corCirculo, raioExterno, style = Stroke(1.3.dp.toPx()))
+                if (pelaPressao) {
+                    val traco = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.5.dp.toPx()), 0f)
+                    drawCircle(
+                        color = corCirculo.copy(alpha = 0.75f),
+                        radius = (raioExterno / 4f).coerceAtLeast(1f),
+                        style = Stroke(1.dp.toPx(), pathEffect = traco),
+                    )
+                }
             }
         }
     }
@@ -420,64 +813,324 @@ private fun PainelBorracha(estado: EstadoApp) {
 
 @Composable
 private fun BotaoInserir(acoes: AcoesCanvas) {
+    val tokens = LocalTokensVisual.current
     var aberto by remember { mutableStateOf(false) }
+
     Box {
-        BotaoBarra(aoTocar = { aberto = true }) { Rotulo("Inserir") }
-        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-            DropdownMenuItem(text = { Text("Imagem…") }, onClick = { aberto = false; acoes.inserirImagem() })
-            DropdownMenuItem(text = { Text("Foto da câmera") }, onClick = { aberto = false; acoes.tirarFoto() })
-            DropdownMenuItem(text = { Text("PDF…") }, onClick = { aberto = false; acoes.inserirPdf() })
-            DropdownMenuItem(text = { Text("Colar") }, onClick = { aberto = false; acoes.colar() })
+        BotaoBarra(aoTocar = { aberto = true }, descricao = "Inserir") { IconeInserir() }
+        MenuEstilizado(expanded = aberto, onDismissRequest = { aberto = false }) {
+            Column(Modifier.widthIn(min = 240.dp, max = 280.dp)) {
+                ItemMenuInserir(
+                    icone = { IconeImagem() },
+                    titulo = "Imagem…",
+                    legenda = "Escolher da galeria ou arquivos",
+                    aoTocar = { aberto = false; acoes.inserirImagem() },
+                )
+                ItemMenuInserir(
+                    icone = { IconeCamera() },
+                    titulo = "Foto da câmera",
+                    legenda = "Fotografar e inserir no caderno",
+                    aoTocar = { aberto = false; acoes.tirarFoto() },
+                )
+                ItemMenuInserir(
+                    icone = { IconePdf() },
+                    titulo = "PDF…",
+                    legenda = "Importar páginas de documento",
+                    aoTocar = { aberto = false; acoes.inserirPdf() },
+                )
+                ItemMenuInserir(
+                    icone = { IconeColar() },
+                    titulo = "Colar",
+                    legenda = "Imagem ou PDF copiado",
+                    aoTocar = { aberto = false; acoes.colar() },
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun ItemMenuInserir(
+    icone: @Composable () -> Unit,
+    titulo: String,
+    legenda: String,
+    aoTocar: () -> Unit,
+) {
+    val tokens = LocalTokensVisual.current
+    DropdownMenuItem(
+        leadingIcon = {
+            CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
+                icone()
+            }
+        },
+        text = {
+            Column {
+                Text(titulo, style = MaterialTheme.typography.bodyMedium, color = tokens.textoPrincipal)
+                Text(legenda, style = MaterialTheme.typography.bodySmall, color = tokens.textoSecundario)
+            }
+        },
+        onClick = aoTocar,
+    )
 }
 
 // --- Menu "⋮" ---
 
 @Composable
 private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> Unit) {
+    val tokens = LocalTokensVisual.current
     var aberto by remember { mutableStateOf(false) }
     // Quantos traços apagar; null = confirmação fechada.
     var confirmarLimpar by remember { mutableStateOf<Int?>(null) }
+
     Box {
         BotaoBarra(aoTocar = { aberto = true }, descricao = "Mais opções") { IconePontos(colunas = 1, linhas = 3) }
-        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-            Text(
-                "Fundo deste caderno",
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            for (f in Fundo.entries) {
-                DropdownMenuItem(
-                    text = { Text(f.rotulo) },
-                    onClick = { aberto = false; acoes.definirFundo(f) },
-                    leadingIcon = { RadioButton(selected = estado.fundo == f, onClick = null) },
+        MenuEstilizado(expanded = aberto, onDismissRequest = { aberto = false }) {
+            Column(
+                Modifier
+                    .width(272.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Fundo e papel",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.textoSecundario,
                 )
+
+                // Grade visual 2x2 de padrões
+                val padroes = listOf(Fundo.LISO, Fundo.PONTOS, Fundo.LINHAS, Fundo.QUADRICULADO)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (linha in padroes.chunked(2)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (f in linha) {
+                                CartaoPadraoFundo(
+                                    fundo = f,
+                                    papel = estado.papel,
+                                    selecionado = estado.fundo == f,
+                                    aoTocar = { acoes.definirFundo(f) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Fileira de 4 swatches circulares de cor de papel
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (p in PapelFundo.entries) {
+                        val selecionado = estado.papel == p
+                        val corPapel = Color(p.corPapel)
+                        val corCheck = if (p.escuro) Color.White else Color(0xFF18181B)
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(corPapel, CircleShape)
+                                .border(
+                                    width = if (selecionado) 2.2.dp else 1.dp,
+                                    color = if (selecionado) tokens.acento else tokens.bordaForte,
+                                    shape = CircleShape,
+                                )
+                                .clickable(role = Role.RadioButton) { acoes.definirPapel(p) }
+                                .semantics { contentDescription = "Papel ${p.rotulo}" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selecionado) {
+                                CompositionLocalProvider(LocalContentColor provides corCheck) {
+                                    IconeCheck(Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("Centralizar") }, onClick = { aberto = false; acoes.centralizar() })
+
+            HorizontalDivider(color = tokens.borda)
+
+            DropdownMenuItem(
+                leadingIcon = {
+                    CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
+                        IconeCentralizar()
+                    }
+                },
+                text = { Text("Centralizar", color = tokens.textoPrincipal) },
+                onClick = { aberto = false; acoes.centralizar() },
+            )
+
             val tracos = acoes.quantidadeTracos()
             DropdownMenuItem(
-                text = { Text("Limpar caderno…") },
+                leadingIcon = {
+                    CompositionLocalProvider(
+                        LocalContentColor provides if (tracos > 0) tokens.perigo else tokens.textoSecundario,
+                    ) {
+                        IconeLimpar()
+                    }
+                },
+                text = {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Limpar caderno…",
+                            color = if (tracos > 0) tokens.perigo else tokens.textoSecundario,
+                        )
+                        if (tracos > 0) {
+                            Text(
+                                text = tracos.toString(),
+                                fontFamily = if (tokens.usarMonoNumeros) FontFamily.Monospace else FontFamily.Default,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textoSecundario,
+                            )
+                        }
+                    }
+                },
                 enabled = tracos > 0,
                 onClick = { aberto = false; confirmarLimpar = tracos },
             )
-            DropdownMenuItem(text = { Text("Ajustes…") }, onClick = { aberto = false; abrirAjustes() })
+
+            DropdownMenuItem(
+                leadingIcon = {
+                    CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
+                        IconeAjustes()
+                    }
+                },
+                text = { Text("Ajustes…", color = tokens.textoPrincipal) },
+                onClick = { aberto = false; abrirAjustes() },
+            )
         }
     }
+
     confirmarLimpar?.let { n ->
         AlertDialog(
             onDismissRequest = { confirmarLimpar = null },
+            containerColor = tokens.superficiePainel,
+            shape = RoundedCornerShape(tokens.raioDialogo),
+            titleContentColor = tokens.textoPrincipal,
+            textContentColor = tokens.textoSecundario,
             title = { Text("Limpar caderno?") },
-            text = { Text(if (n == 1) "Apaga o único item deste caderno. O Desfazer traz de volta." else "Apaga os $n itens deste caderno (traços e imagens). O Desfazer traz todos de volta.") },
+            text = {
+                Text(
+                    if (n == 1) {
+                        "Apaga o único item deste caderno. O Desfazer traz de volta."
+                    } else {
+                        "Apaga os $n itens deste caderno (traços e imagens). O Desfazer traz todos de volta."
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { confirmarLimpar = null; acoes.limparCaderno() }) {
-                    Text("Limpar", color = MaterialTheme.colorScheme.error)
+                    Text("Limpar", color = tokens.perigo)
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmarLimpar = null }) { Text("Cancelar") } },
+            dismissButton = {
+                TextButton(onClick = { confirmarLimpar = null }) {
+                    Text("Cancelar", color = tokens.textoSecundario)
+                }
+            },
         )
+    }
+}
+
+@Composable
+private fun CartaoPadraoFundo(
+    fundo: Fundo,
+    papel: PapelFundo,
+    selecionado: Boolean,
+    aoTocar: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalTokensVisual.current
+    val forma = RoundedCornerShape(tokens.raioBotao)
+    val formaPreview = RoundedCornerShape((tokens.raioBotao - 4.dp).coerceAtLeast(4.dp))
+    val corPapel = Color(papel.corPapel)
+    val corPonto = Color(papel.corPonto)
+    val corLinha = Color(papel.corLinha)
+
+    Column(
+        modifier
+            .clip(forma)
+            .background(if (selecionado) tokens.superficieCardAtivo else tokens.superficieCard, forma)
+            .border(
+                width = if (selecionado) 1.5.dp else tokens.larguraBorda,
+                color = if (selecionado) tokens.acento else tokens.borda,
+                shape = forma,
+            )
+            .clickable(role = Role.RadioButton, onClick = aoTocar)
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(formaPreview)
+                .background(corPapel, formaPreview)
+                .border(tokens.larguraBorda, tokens.borda, formaPreview),
+        ) {
+            val passo = 10.dp.toPx()
+            when (fundo) {
+                Fundo.LISO -> Unit
+                Fundo.PONTOS -> {
+                    val r = 1.2.dp.toPx()
+                    var y = passo * 0.7f
+                    while (y < size.height - 2.dp.toPx()) {
+                        var x = passo * 0.7f
+                        while (x < size.width - 2.dp.toPx()) {
+                            drawCircle(corPonto, r, Offset(x, y))
+                            x += passo
+                        }
+                        y += passo
+                    }
+                }
+                Fundo.LINHAS -> {
+                    val espessura = 1.dp.toPx()
+                    var y = passo
+                    while (y < size.height - 2.dp.toPx()) {
+                        drawLine(corLinha, Offset(0f, y), Offset(size.width, y), espessura)
+                        y += passo
+                    }
+                }
+                Fundo.QUADRICULADO -> {
+                    val espessura = 0.9.dp.toPx()
+                    var y = passo
+                    while (y < size.height) {
+                        drawLine(corLinha, Offset(0f, y), Offset(size.width, y), espessura)
+                        y += passo
+                    }
+                    var x = passo
+                    while (x < size.width) {
+                        drawLine(corLinha, Offset(x, 0f), Offset(x, size.height), espessura)
+                        x += passo
+                    }
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = fundo.rotulo,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selecionado) tokens.sobreContainerAcento else tokens.textoPrincipal,
+                maxLines = 1,
+            )
+            if (selecionado) {
+                CompositionLocalProvider(LocalContentColor provides tokens.acento) {
+                    IconeCheck(Modifier.size(13.dp))
+                }
+            }
+        }
     }
 }
 
@@ -485,6 +1138,7 @@ private fun MenuMais(estado: EstadoApp, acoes: AcoesCanvas, abrirAjustes: () -> 
 
 @Composable
 private fun AlcaArrastar(vertical: Boolean, aoArrastar: (dx: Float, dy: Float) -> Unit) {
+    val tokens = LocalTokensVisual.current
     val aoArrastarAtual by rememberUpdatedState(aoArrastar)
     val view = LocalView.current
     val posicao = remember { Guardado<LayoutCoordinates>() }
@@ -520,13 +1174,36 @@ private fun AlcaArrastar(vertical: Boolean, aoArrastar: (dx: Float, dy: Float) -
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (vertical) IconePontos(colunas = 3, linhas = 2) else IconePontos(colunas = 2, linhas = 3)
+        CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario.copy(alpha = 0.72f)) {
+            if (vertical) IconePontos(colunas = 3, linhas = 2) else IconePontos(colunas = 2, linhas = 3)
+        }
     }
 }
 
 // --- Peças comuns ---
 
-/** Botão da barra: alvo de pelo menos 44 dp, fundo destacado quando selecionado. */
+@Composable
+private fun MenuEstilizado(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val tokens = LocalTokensVisual.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        shape = RoundedCornerShape(tokens.raioPainel),
+        containerColor = tokens.superficiePainel,
+        border = BorderStroke(tokens.larguraBorda, tokens.borda),
+        tonalElevation = 0.dp,
+        shadowElevation = tokens.elevacaoFlutuante,
+        content = content,
+    )
+}
+
+/** Botão da barra: alvo confortável e indicador ativo adaptado ao estilo visual. */
 @Composable
 private fun BotaoBarra(
     aoTocar: () -> Unit,
@@ -536,36 +1213,143 @@ private fun BotaoBarra(
     descricao: String? = null,
     conteudo: @Composable () -> Unit,
 ) {
-    val cores = MaterialTheme.colorScheme
-    val forma = RoundedCornerShape(12.dp)
+    val tokens = LocalTokensVisual.current
+    val forma = RoundedCornerShape(tokens.raioBotao)
+    val fundo by animateColorAsState(
+        targetValue = if (selecionado) tokens.containerAcento else Color.Transparent,
+        label = "fundoBotaoBarra",
+    )
+    val corBordaAlvo = when {
+        !selecionado -> Color.Transparent
+        tokens.indicadorAtivo == IndicadorAtivo.PILULA_SUAVE -> tokens.acento.copy(alpha = 0.28f)
+        tokens.indicadorAtivo == IndicadorAtivo.BORDA_PRECISA -> tokens.acento
+        else -> Color.Transparent
+    }
+    val corBorda by animateColorAsState(targetValue = corBordaAlvo, label = "bordaBotaoBarra")
+    val larguraBorda = when (tokens.indicadorAtivo) {
+        IndicadorAtivo.PILULA_SUAVE -> 1.dp
+        IndicadorAtivo.BORDA_PRECISA -> 1.2.dp
+        IndicadorAtivo.TONAL_M3 -> 0.dp
+    }
+    val tamanhoMin = if (tokens.densidadeCompacta) 40.dp else 44.dp
+    val padHorizontal = if (tokens.densidadeCompacta) 6.dp else 8.dp
+    val corConteudo = if (selecionado) tokens.sobreContainerAcento else tokens.textoPrincipal
+
     Box(
         modifier
-            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+            .sizeIn(minWidth = tamanhoMin, minHeight = tamanhoMin)
             .clip(forma)
-            .background(if (selecionado) cores.secondaryContainer else Color.Transparent)
+            .background(fundo, forma)
+            .then(
+                if (larguraBorda > 0.dp) Modifier.border(larguraBorda, corBorda, forma) else Modifier,
+            )
             .clickable(enabled = habilitado, role = Role.Button, onClick = aoTocar)
             .then(if (descricao != null) Modifier.semantics { contentDescription = descricao } else Modifier)
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = padHorizontal)
             .alpha(if (habilitado) 1f else 0.38f),
         contentAlignment = Alignment.Center,
     ) {
-        val corConteudo = if (selecionado) cores.onSecondaryContainer else LocalContentColor.current
-        CompositionLocalProvider(LocalContentColor provides corConteudo) { conteudo() }
+        CompositionLocalProvider(LocalContentColor provides corConteudo) {
+            conteudo()
+        }
     }
 }
 
 @Composable
-private fun Rotulo(texto: String) {
-    Text(texto, fontSize = 13.sp, lineHeight = 15.sp, maxLines = 1)
+private fun BadgeValorDp(texto: String) {
+    val tokens = LocalTokensVisual.current
+    val forma = RoundedCornerShape(tokens.raioBotao)
+    Box(
+        Modifier
+            .clip(forma)
+            .background(tokens.superficieCard, forma)
+            .border(tokens.larguraBorda, tokens.borda, forma)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = texto,
+            fontFamily = if (tokens.usarMonoNumeros) FontFamily.Monospace else FontFamily.Default,
+            style = MaterialTheme.typography.labelMedium,
+            color = tokens.textoPrincipal,
+        )
+    }
+}
+
+@Composable
+private fun <T> SeletorSegmentado(
+    opcoes: List<T>,
+    selecionado: T,
+    rotulo: (T) -> String,
+    aoSelecionar: (T) -> Unit,
+) {
+    val tokens = LocalTokensVisual.current
+    val formaExterna = RoundedCornerShape(tokens.raioBotao)
+    val formaInterna = RoundedCornerShape((tokens.raioBotao - 3.dp).coerceAtLeast(5.dp))
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(formaExterna)
+            .background(tokens.superficieCard, formaExterna)
+            .border(tokens.larguraBorda, tokens.borda, formaExterna)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for (opcao in opcoes) {
+            val ativo = opcao == selecionado
+            val fundo by animateColorAsState(
+                targetValue = if (ativo) tokens.containerAcento else Color.Transparent,
+                label = "fundoSegmento",
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(formaInterna)
+                    .background(fundo, formaInterna)
+                    .then(
+                        if (ativo && tokens.indicadorAtivo == IndicadorAtivo.BORDA_PRECISA) {
+                            Modifier.border(1.dp, tokens.acento, formaInterna)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clickable(role = Role.RadioButton) { aoSelecionar(opcao) }
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = rotulo(opcao),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (ativo) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (ativo) tokens.sobreContainerAcento else tokens.textoSecundario,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MicroSetaMenu(alpha: Float = 0.8f) {
+    val cor = LocalContentColor.current.copy(alpha = alpha)
+    Canvas(Modifier.size(7.dp, 5.dp)) {
+        val p = Path().apply {
+            moveTo(0.5f, 0.5f)
+            lineTo(size.width - 0.5f, 0.5f)
+            lineTo(size.width / 2f, size.height - 0.5f)
+            close()
+        }
+        drawPath(p, cor)
+    }
 }
 
 @Composable
 private fun Separador(vertical: Boolean) {
-    val cor = MaterialTheme.colorScheme.outlineVariant
+    val cor = LocalTokensVisual.current.borda
     if (vertical) {
-        Box(Modifier.padding(vertical = 4.dp).width(28.dp).height(1.dp).background(cor))
+        Box(Modifier.padding(vertical = 3.dp).width(26.dp).height(1.dp).background(cor))
     } else {
-        Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(28.dp).background(cor))
+        Box(Modifier.padding(horizontal = 3.dp).width(1.dp).height(26.dp).background(cor))
     }
 }
 
@@ -577,52 +1361,8 @@ private fun TextoDiagnostico(texto: String, modifier: Modifier, tamanhoSp: Int) 
         fontFamily = FontFamily.Monospace,
         fontSize = tamanhoSp.sp,
         lineHeight = (tamanhoSp + 2).sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = LocalTokensVisual.current.textoSecundario,
     )
-}
-
-/** Grade de pontos: a alça (2×3) e o "⋮" (1×3), desenhados para não depender da fonte. */
-@Composable
-private fun IconePontos(colunas: Int, linhas: Int, espaco: Dp = 6.dp) {
-    val cor = LocalContentColor.current
-    Canvas(Modifier.size(espaco * colunas, espaco * linhas)) {
-        val passo = espaco.toPx()
-        val r = 1.6.dp.toPx()
-        for (c in 0 until colunas) for (l in 0 until linhas) {
-            drawCircle(cor, r, Offset(passo * (c + 0.5f), passo * (l + 0.5f)))
-        }
-    }
-}
-
-/** Três traços: abre a gaveta dos cadernos. */
-@Composable
-private fun IconeMenu() {
-    val cor = LocalContentColor.current
-    Canvas(Modifier.size(24.dp)) {
-        val u = size.minDimension / 24f
-        for (y in floatArrayOf(6f, 12f, 18f)) {
-            drawLine(cor, Offset(4f * u, y * u), Offset(20f * u, y * u), 2.2f * u, StrokeCap.Round)
-        }
-    }
-}
-
-/** Seta curva de desfazer (aponta para a esquerda) ou, espelhada, de refazer. */
-@Composable
-private fun IconeSeta(paraTras: Boolean) {
-    val cor = LocalContentColor.current
-    Canvas(Modifier.size(24.dp)) {
-        val u = size.minDimension / 24f
-        val caminho = Path().apply {
-            moveTo(18f * u, 19f * u)
-            cubicTo(18f * u, 12f * u, 15f * u, 8f * u, 7f * u, 8f * u)
-            moveTo(11f * u, 4f * u)
-            lineTo(7f * u, 8f * u)
-            lineTo(11f * u, 12f * u)
-        }
-        scale(if (paraTras) 1f else -1f, 1f) {
-            drawPath(caminho, cor, style = Stroke(2.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
-    }
 }
 
 /** Cor do pincel como aparece no papel: o marca-texto é translúcido. */
@@ -637,6 +1377,9 @@ private fun corDoPincel(cor: Int, pincel: TipoPincel): Color {
 
 private fun formatarDp(dp: Float): String =
     if (dp < 10f && dp != dp.toInt().toFloat()) "%.1f dp".format(dp) else "${dp.roundToInt()} dp"
+
+private fun formatarDpCurto(dp: Float): String =
+    if (dp < 10f && dp != dp.toInt().toFloat()) "%.1f".format(dp) else "${dp.roundToInt()}"
 
 /** Guarda um valor entre recomposições sem provocar recomposição (ex.: as coordenadas de um botão). */
 private class Guardado<T> {

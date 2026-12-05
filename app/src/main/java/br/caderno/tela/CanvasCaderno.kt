@@ -17,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import androidx.compose.ui.graphics.toArgb
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
@@ -49,11 +50,14 @@ import br.caderno.ui.EstadoApp
 import br.caderno.ui.Ferramenta
 import br.caderno.ui.Fundo
 import br.caderno.ui.ModoBorracha
+import br.caderno.ui.PapelFundo
+import br.caderno.ui.TokensVisual
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
@@ -166,6 +170,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         camada.definirCena(s.cena, tinta, Anexos(s.pasta))
         estado.fundo = Fundo.doCodigo(s.cena.meta("fundo"))
         camada.fundo = estado.fundo
+        estado.papel = PapelFundo.doCodigo(s.cena.meta("papel"))
+        camada.papel = estado.papel
+        estado.zoomPorcento = (viewport.zoomRelativo * 100).roundToInt()
         aoMudarHistorico()
     }
 
@@ -217,9 +224,20 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         editor?.definirMeta("fundo", f.codigo)
     }
 
+    fun definirPapel(p: PapelFundo) {
+        estado.papel = p
+        camada.papel = p
+        editor?.definirMeta("papel", p.codigo)
+    }
+
+    fun atualizarVisual(tokens: TokensVisual) {
+        sobreposicao.atualizarVisual(tokens)
+    }
+
     fun centralizar() {
         viewport.reiniciar()
         atualizarMatrizes()
+        registrarZoom()
     }
 
     fun estadoViewport() = floatArrayOf(viewport.escala / densidade, viewport.deslocX, viewport.deslocY)
@@ -228,6 +246,12 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         if (v.size != 3) return
         viewport.definir(v[0] * densidade, v[1], v[2])
         atualizarMatrizes()
+        estado.zoomPorcento = (viewport.zoomRelativo * 100).roundToInt()
+    }
+
+    private fun registrarZoom() {
+        estado.zoomPorcento = (viewport.zoomRelativo * 100).roundToInt()
+        estado.ultimoZoomMs = SystemClock.uptimeMillis()
     }
 
     /** A área do mundo que está na tela. */
@@ -297,6 +321,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             if (v != 0f) {
                 viewport.zoom(1.15f.pow(v), e.x, e.y)
                 atualizarMatrizes()
+                registrarZoom()
                 return true
             }
         }
@@ -559,7 +584,10 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         }
         val m = gesto.atualizar(pontos) ?: return
         viewport.mover(m.dx, m.dy)
-        if (m.fator != 1f) viewport.zoom(m.fator, m.focoX, m.focoY)
+        if (m.fator != 1f) {
+            viewport.zoom(m.fator, m.focoX, m.focoY)
+            registrarZoom()
+        }
         atualizarMatrizes()
     }
 
@@ -921,21 +949,103 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Cursor da borracha, laço sendo desenhado, seleção com alças e menu. */
     private inner class Sobreposicao(context: Context) : View(context) {
+        private var corAcento = 0xFF2563EB.toInt()
+        private var corSuperficie = 0xF5FFFFFF.toInt()
+        private var corBorda = 0xFFE6E4DC.toInt()
+        private var corTexto = 0xFF18181B.toInt()
+        private var corPerigo = 0xFFDC2626.toInt()
+        private var raioMenu = 22f * densidade
+        private var raioCard = 20f * densidade
+
         private val tracejado = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; color = 0xFF1E5BD8.toInt(); strokeWidth = 1.5f * densidade
+            style = Paint.Style.STROKE; color = corAcento; strokeWidth = 1.75f * densidade
             pathEffect = DashPathEffect(floatArrayOf(6f * densidade, 4f * densidade), 0f)
         }
-        private val contorno = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; color = 0xFF555A60.toInt(); strokeWidth = 1.2f * densidade
+        private val preenchSelecao = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL; color = (corAcento and 0x00FFFFFF) or (0x14 shl 24)
         }
-        private val preenchAlca = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        private val fundoMenu = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2FFFFFF.toInt() }
-        private val texto = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF202124.toInt(); textSize = 15f * densidade; textAlign = Paint.Align.CENTER }
+        private val preenchAlcaSombra = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = corSuperficie
+            setShadowLayer(4f * densidade, 0f, 1.5f * densidade, 0x28000000)
+        }
+        private val bordaAlca = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = corAcento; strokeWidth = 2f * densidade
+        }
+        private val hasteGiro = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = corAcento; strokeWidth = 1.6f * densidade
+        }
+        private val iconeGiro = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = corAcento; strokeWidth = 1.7f * densidade
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        private val fundoMenuSombra = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = corSuperficie
+            setShadowLayer(8f * densidade, 0f, 3f * densidade, 0x28000000)
+        }
+        private val fundoMenuSemSombra = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL; color = corSuperficie
+        }
+        private val bordaMenu = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = corBorda; strokeWidth = 1f * densidade
+        }
+        private val divisorMenu = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = corBorda; strokeWidth = 1f * densidade
+        }
+        private val textoBotao = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = corTexto; textSize = 13.5f * densidade; textAlign = Paint.Align.LEFT
+        }
+        private val textoHud = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = corTexto; textSize = 14f * densidade; textAlign = Paint.Align.CENTER
+        }
+        private val iconeBotao = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.5f * densidade
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        private val bolinhaCor = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val borrachaPreench = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL; color = 0x16FFFFFF
+        }
+        private val borrachaAroExterno = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = 0xCC1E2025.toInt(); strokeWidth = 1.4f * densidade
+        }
+        private val borrachaAroInterno = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = 0xDDFFFFFF.toInt(); strokeWidth = 1.1f * densidade
+        }
         private val caminho = Path()
+        private val caminhoAux = Path()
+        private val rectGiro = RectF()
+        private val rectAux = RectF()
         private val botoes = LinkedHashMap<BotaoSelecao, RectF>()
 
         init {
             setWillNotDraw(false)
+        }
+
+        fun atualizarVisual(tokens: TokensVisual) {
+            corAcento = tokens.acento.toArgb()
+            corSuperficie = tokens.superficieBarraFlutuante.toArgb()
+            corBorda = tokens.borda.toArgb()
+            corTexto = tokens.textoPrincipal.toArgb()
+            corPerigo = tokens.perigo.toArgb()
+            raioMenu = tokens.raioBarraFlutuante.value.coerceAtMost(22f) * densidade
+            raioCard = tokens.raioPainel.value.coerceAtMost(20f) * densidade
+
+            tracejado.color = corAcento
+            preenchSelecao.color = (corAcento and 0x00FFFFFF) or (0x14 shl 24)
+            preenchAlcaSombra.color = corSuperficie
+            bordaAlca.color = corAcento
+            hasteGiro.color = corAcento
+            iconeGiro.color = corAcento
+            fundoMenuSombra.color = corSuperficie
+            fundoMenuSemSombra.color = corSuperficie
+            bordaMenu.color = corBorda
+            divisorMenu.color = corBorda
+            trilho.color = corBorda
+            trilhoCheio.color = corAcento
+            textoHud.color = corTexto
+            invalidate()
         }
 
         fun botaoEm(x: Float, y: Float): BotaoSelecao? = botoes.entries.firstOrNull { it.value.contains(x, y) }?.key
@@ -946,7 +1056,10 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             desenharLaco(canvas)
             selecao?.let { desenharSelecao(canvas, it) }
             cursorBorracha?.let {
-                canvas.drawCircle(it.x, it.y, diametroBorrachaDp() / 2f * densidade, contorno)
+                val r = diametroBorrachaDp() / 2f * densidade
+                canvas.drawCircle(it.x, it.y, r, borrachaPreench)
+                canvas.drawCircle(it.x, it.y, r, borrachaAroExterno)
+                canvas.drawCircle(it.x, it.y, (r - 1.2f * densidade).coerceAtLeast(1f), borrachaAroInterno)
             }
             if (gesto3.apertado) desenharPontaDoTamanho(canvas)
             if (gesto3.ajustando) desenharMenuTamanho(canvas)
@@ -973,9 +1086,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             }
         }
 
-        private val trilho = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFDADCE0.toInt() }
-        private val trilhoCheio = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E5BD8.toInt() }
-        private val sombra = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
+        private val trilho = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = corBorda }
+        private val trilhoCheio = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = corAcento }
         private val painel = RectF()
 
         /** Mini menu ao lado da ponta: deslizador vertical (escala log) e o valor embaixo. */
@@ -992,9 +1104,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             if (x0 + larg > width - 8f * d) x0 = px - 40f * d - larg
             val y0 = (py - alt / 2f).coerceIn(8f * d, (height - alt - 8f * d).coerceAtLeast(8f * d))
             painel.set(x0, y0, x0 + larg, y0 + alt)
-            canvas.drawRoundRect(painel.left + 1f * d, painel.top + 2f * d, painel.right + 1f * d, painel.bottom + 2f * d, 14f * d, 14f * d, sombra)
-            canvas.drawRoundRect(painel, 14f * d, 14f * d, fundoMenu)
-            canvas.drawRoundRect(painel, 14f * d, 14f * d, contorno)
+            val raio = raioCard.coerceAtMost(20f * d)
+            canvas.drawRoundRect(painel, raio, raio, fundoMenuSombra)
+            canvas.drawRoundRect(painel, raio, raio, bordaMenu)
 
             val cx = painel.centerX()
             val topo = y0 + 16f * d
@@ -1004,11 +1116,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val meia = 3f * d
             canvas.drawRoundRect(cx - meia, topo, cx + meia, base, meia, meia, trilho)
             canvas.drawRoundRect(cx - meia, yPolegar, cx + meia, base, meia, meia, trilhoCheio)
-            canvas.drawCircle(cx, yPolegar, 10f * d, preenchAlca)
-            canvas.drawCircle(cx, yPolegar, 10f * d, contorno)
+            canvas.drawCircle(cx, yPolegar, 9.5f * d, preenchAlcaSombra)
+            canvas.drawCircle(cx, yPolegar, 9.5f * d, bordaAlca)
 
             val rotulo = if (v < 10f) "%.1f".format(java.util.Locale.forLanguageTag("pt-BR"), v) else v.toInt().toString()
-            canvas.drawText(rotulo, cx, y0 + alt - 18f * d, texto)
+            canvas.drawText(rotulo, cx, y0 + alt - 16f * d, textoHud)
         }
 
         private fun desenharLaco(canvas: Canvas) {
@@ -1036,19 +1148,33 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             caminho.moveTo(viewport.paraTelaX(k[0]), viewport.paraTelaY(k[1]))
             for (j in 1 until 4) caminho.lineTo(viewport.paraTelaX(k[2 * j]), viewport.paraTelaY(k[2 * j + 1]))
             caminho.close()
+            canvas.drawPath(caminho, preenchSelecao)
             canvas.drawPath(caminho, tracejado)
 
-            val raio = 7f * densidade
+            val raio = 7.5f * densidade
             for (j in 0 until 4) {
                 val x = viewport.paraTelaX(k[2 * j]); val y = viewport.paraTelaY(k[2 * j + 1])
-                canvas.drawCircle(x, y, raio, preenchAlca); canvas.drawCircle(x, y, raio, contorno)
+                canvas.drawCircle(x, y, raio, preenchAlcaSombra)
+                canvas.drawCircle(x, y, raio, bordaAlca)
             }
             val g = sel.pontoGiro(DIST_GIRO_DP * densidade / viewport.escala, tr)
             val gx = viewport.paraTelaX(g[0]); val gy = viewport.paraTelaY(g[1])
             val mx = viewport.paraTelaX((k[0] + k[2]) / 2f); val my = viewport.paraTelaY((k[1] + k[3]) / 2f)
-            canvas.drawLine(mx, my, gx, gy, contorno)
-            canvas.drawCircle(gx, gy, raio, preenchAlca); canvas.drawCircle(gx, gy, raio, contorno)
-            canvas.drawText("↻", gx, gy + texto.textSize * 0.35f, texto)
+            canvas.drawLine(mx, my, gx, gy, hasteGiro)
+            val raioGiro = 12f * densidade
+            canvas.drawCircle(gx, gy, raioGiro, preenchAlcaSombra)
+            canvas.drawCircle(gx, gy, raioGiro, bordaAlca)
+
+            // Ícone vetorial de seta circular na alça de giro
+            val rIcone = 5.2f * densidade
+            rectGiro.set(gx - rIcone, gy - rIcone, gx + rIcone, gy + rIcone)
+            canvas.drawArc(rectGiro, 0f, 270f, false, iconeGiro)
+            val pontaY = gy - rIcone
+            caminhoAux.reset()
+            caminhoAux.moveTo(gx - 2.3f * densidade, pontaY - 2.3f * densidade)
+            caminhoAux.lineTo(gx + 0.9f * densidade, pontaY)
+            caminhoAux.lineTo(gx - 2.3f * densidade, pontaY + 2.3f * densidade)
+            canvas.drawPath(caminhoAux, iconeGiro)
 
             if (alcaAtiva != null) return
             // Menu embaixo da seleção (ou em cima, se não couber).
@@ -1057,21 +1183,81 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 val x = viewport.paraTelaX(k[2 * j]); val y = viewport.paraTelaY(k[2 * j + 1])
                 base = max(base, y); topo = min(topo, y); esq = min(esq, x); dir = max(dir, x)
             }
-            val larguraBotao = 84f * densidade
-            val altura = 40f * densidade
-            val margem = 14f * densidade
+            val larguraBotao = 96f * densidade
+            val altura = 44f * densidade
+            val margem = 16f * densidade
             val total = larguraBotao * BotaoSelecao.entries.size
             var y0 = base + margem
             if (y0 + altura > height) y0 = topo - margem - altura
             y0 = y0.coerceIn(0f, max(0f, height - altura))
             val x0 = ((esq + dir) / 2f - total / 2f).coerceIn(0f, max(0f, width - total))
             val fundo = RectF(x0, y0, x0 + total, y0 + altura)
-            canvas.drawRoundRect(fundo, 10f * densidade, 10f * densidade, fundoMenu)
-            canvas.drawRoundRect(fundo, 10f * densidade, 10f * densidade, contorno)
+            val raioPilula = raioMenu.coerceAtMost(altura / 2f)
+            canvas.drawRoundRect(fundo, raioPilula, raioPilula, fundoMenuSombra)
+            canvas.drawRoundRect(fundo, raioPilula, raioPilula, bordaMenu)
+
+            for (j in 1 until BotaoSelecao.entries.size) {
+                val xDiv = x0 + j * larguraBotao
+                canvas.drawLine(xDiv, y0 + 10f * densidade, xDiv, y0 + altura - 10f * densidade, divisorMenu)
+            }
+
+            val tamIcone = 14f * densidade
+            val espaco = 6f * densidade
+            val fm = textoBotao.fontMetrics
             for ((j, b) in BotaoSelecao.entries.withIndex()) {
                 val r = RectF(x0 + j * larguraBotao, y0, x0 + (j + 1) * larguraBotao, y0 + altura)
                 botoes[b] = r
-                canvas.drawText(b.rotulo, r.centerX(), r.centerY() + texto.textSize * 0.35f, texto)
+                val corItem = if (b == BotaoSelecao.APAGAR) corPerigo else corTexto
+                textoBotao.color = corItem
+                val largTexto = textoBotao.measureText(b.rotulo)
+                val inicioX = r.centerX() - (tamIcone + espaco + largTexto) / 2f
+                val icx = inicioX + tamIcone / 2f
+                val icy = r.centerY()
+                desenharIconeBotao(canvas, b, icx, icy, corItem)
+                val ty = r.centerY() - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(b.rotulo, inicioX + tamIcone + espaco, ty, textoBotao)
+            }
+        }
+
+        private fun desenharIconeBotao(canvas: Canvas, b: BotaoSelecao, cx: Float, cy: Float, corItem: Int) {
+            val d = densidade
+            when (b) {
+                BotaoSelecao.COR -> {
+                    val r = 6f * d
+                    bolinhaCor.color = estado.cor or (0xFF shl 24)
+                    canvas.drawCircle(cx, cy, r, bolinhaCor)
+                    canvas.drawCircle(cx, cy, r, bordaMenu)
+                }
+                BotaoSelecao.DUPLICAR -> {
+                    val lado = 8f * d
+                    val desl = 2f * d
+                    val rc = 1.6f * d
+                    iconeBotao.color = corItem
+                    rectAux.set(cx - lado / 2f - desl, cy - lado / 2f - desl, cx + lado / 2f - desl, cy + lado / 2f - desl)
+                    canvas.drawRoundRect(rectAux, rc, rc, iconeBotao)
+                    rectAux.set(cx - lado / 2f + desl, cy - lado / 2f + desl, cx + lado / 2f + desl, cy + lado / 2f + desl)
+                    canvas.drawRoundRect(rectAux, rc, rc, fundoMenuSemSombra)
+                    canvas.drawRoundRect(rectAux, rc, rc, iconeBotao)
+                }
+                BotaoSelecao.APAGAR -> {
+                    iconeBotao.color = corItem
+                    val u = 14f * d / 24f
+                    val ox = cx - 7f * d
+                    val oy = cy - 7f * d
+                    canvas.drawLine(ox + 4f * u, oy + 7f * u, ox + 20f * u, oy + 7f * u, iconeBotao)
+                    caminhoAux.reset()
+                    caminhoAux.moveTo(ox + 9f * u, oy + 7f * u)
+                    caminhoAux.lineTo(ox + 9f * u, oy + 4.2f * u)
+                    caminhoAux.lineTo(ox + 15f * u, oy + 4.2f * u)
+                    caminhoAux.lineTo(ox + 15f * u, oy + 7f * u)
+                    canvas.drawPath(caminhoAux, iconeBotao)
+                    caminhoAux.reset()
+                    caminhoAux.moveTo(ox + 6f * u, oy + 7f * u)
+                    caminhoAux.lineTo(ox + 7.2f * u, oy + 20f * u)
+                    caminhoAux.lineTo(ox + 16.8f * u, oy + 20f * u)
+                    caminhoAux.lineTo(ox + 18f * u, oy + 7f * u)
+                    canvas.drawPath(caminhoAux, iconeBotao)
+                }
             }
         }
     }
