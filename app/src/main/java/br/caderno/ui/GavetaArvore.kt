@@ -1,11 +1,19 @@
 package br.caderno.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +76,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -192,7 +202,11 @@ fun GavetaArvore(estado: EstadoGaveta, acoes: AcoesArvore, aoSumir: () -> Unit) 
     val destinoAtual = destinoValido()
 
     Box(Modifier.fillMaxSize()) {
-        AnimatedVisibility(transicao, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            transicao,
+            enter = fadeIn(tween(CadernoMotion.duracaoGavetaMs)),
+            exit = fadeOut(tween(CadernoMotion.duracaoGavetaMs)),
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -202,8 +216,8 @@ fun GavetaArvore(estado: EstadoGaveta, acoes: AcoesArvore, aoSumir: () -> Unit) 
         }
         AnimatedVisibility(
             transicao,
-            enter = slideInHorizontally { -it },
-            exit = slideOutHorizontally { -it },
+            enter = slideInHorizontally(tween(CadernoMotion.duracaoGavetaMs, easing = FastOutSlowInEasing)) { -it },
+            exit = slideOutHorizontally(tween(CadernoMotion.duracaoGavetaMs, easing = FastOutSlowInEasing)) { -it },
         ) {
             val formaGaveta = RoundedCornerShape(topEnd = tokens.raioGaveta, bottomEnd = tokens.raioGaveta)
             Surface(
@@ -215,26 +229,40 @@ fun GavetaArvore(estado: EstadoGaveta, acoes: AcoesArvore, aoSumir: () -> Unit) 
             ) {
                 Box(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(LocalContentColor provides tokens.textoPrincipal) {
-                        if (estado.vendoLixeira) {
-                            PainelLixeira(estado, acoes, abrirDialogo = { dialogo = it })
-                        } else {
-                            PainelArvore(
-                                estado = estado,
-                                acoes = acoes,
-                                abrirDialogo = { dialogo = it },
-                                alvos = alvos,
-                                destinoAtual = destinoAtual,
-                                arrastando = arrastando,
-                                aoComecarArrasto = { n, p -> arrastando = n; posDedo = p },
-                                aoArrastar = { d -> posDedo += d },
-                                aoSoltar = {
-                                    val n = arrastando
-                                    val d = destinoValido()
-                                    arrastando = null
-                                    if (n != null && d != null) acoes.mover(n.id, d.pasta)
-                                },
-                                aoCancelarArrasto = { arrastando = null },
-                            )
+                        AnimatedContent(
+                            targetState = estado.vendoLixeira,
+                            transitionSpec = {
+                                if (targetState) {
+                                    (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(200)))
+                                        .togetherWith(slideOutHorizontally(tween(220)) { -it / 4 } + fadeOut(tween(160)))
+                                } else {
+                                    (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(200)))
+                                        .togetherWith(slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(160)))
+                                }
+                            },
+                            label = "painelGaveta",
+                        ) { vendoLixeira ->
+                            if (vendoLixeira) {
+                                PainelLixeira(estado, acoes, abrirDialogo = { dialogo = it })
+                            } else {
+                                PainelArvore(
+                                    estado = estado,
+                                    acoes = acoes,
+                                    abrirDialogo = { dialogo = it },
+                                    alvos = alvos,
+                                    destinoAtual = destinoAtual,
+                                    arrastando = arrastando,
+                                    aoComecarArrasto = { n, p -> arrastando = n; posDedo = p },
+                                    aoArrastar = { d -> posDedo += d },
+                                    aoSoltar = {
+                                        val n = arrastando
+                                        val d = destinoValido()
+                                        arrastando = null
+                                        if (n != null && d != null) acoes.mover(n.id, d.pasta)
+                                    },
+                                    aoCancelarArrasto = { arrastando = null },
+                                )
+                            }
                         }
                     }
                     // Borda direita sutil separando a gaveta do canvas.
@@ -254,10 +282,17 @@ fun GavetaArvore(estado: EstadoGaveta, acoes: AcoesArvore, aoSumir: () -> Unit) 
             val dx = with(LocalDensity.current) { 16.dp.toPx() }
             val dy = with(LocalDensity.current) { 40.dp.toPx() }
             val formaFantasma = RoundedCornerShape(tokens.raioBotao)
+            val escalaArrasto by animateFloatAsState(1.04f, CadernoMotion.molaSuave, label = "escalaArrasto")
+            val inclinaArrasto by animateFloatAsState(-1.5f, CadernoMotion.molaSuave, label = "inclinaArrasto")
             Row(
                 Modifier
                     .offset { IntOffset((posDedo.x + dx).roundToInt(), (posDedo.y - dy).roundToInt()) }
-                    .shadow(10.dp, formaFantasma)
+                    .graphicsLayer {
+                        scaleX = escalaArrasto
+                        scaleY = escalaArrasto
+                        rotationZ = inclinaArrasto
+                    }
+                    .shadow(12.dp, formaFantasma)
                     .clip(formaFantasma)
                     .background(tokens.superficiePainel)
                     .border(tokens.larguraBorda, tokens.bordaForte, formaFantasma)
@@ -343,6 +378,15 @@ private fun PainelArvore(
         // Cabeçalho: soltar um item aqui o leva para a raiz.
         val raizDestacada = arrastando != null && destinoAtual == Destino(null)
         val formaRaiz = RoundedCornerShape(tokens.raioBotao)
+        val fundoRaiz by animateColorAsState(
+            if (raizDestacada) tokens.containerAcento else tokens.superficieCard,
+            label = "fundoRaiz",
+        )
+        val bordaRaiz by animateColorAsState(
+            if (raizDestacada) tokens.acento else tokens.bordaForte,
+            label = "bordaRaiz",
+        )
+        val interactionFechar = remember { MutableInteractionSource() }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -352,10 +396,10 @@ private fun PainelArvore(
                         Modifier
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .clip(formaRaiz)
-                            .background(if (raizDestacada) tokens.containerAcento else tokens.superficieCard)
+                            .background(fundoRaiz)
                             .border(
                                 width = if (raizDestacada) 1.5.dp else tokens.larguraBorda,
-                                color = if (raizDestacada) tokens.acento else tokens.bordaForte,
+                                color = bordaRaiz,
                                 shape = formaRaiz,
                             )
                             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -383,20 +427,30 @@ private fun PainelArvore(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        totalCadernos.toString(),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = if (tokens.usarMonoNumeros) FontFamily.Monospace else FontFamily.Default,
-                        color = tokens.textoSecundario,
-                    )
+                    AnimatedContent(
+                        targetState = totalCadernos,
+                        transitionSpec = {
+                            (slideInVertically { -it / 2 } + fadeIn(tween(160)))
+                                .togetherWith(slideOutVertically { it / 2 } + fadeOut(tween(120)))
+                        },
+                        label = "totalCadernos",
+                    ) { qtd ->
+                        Text(
+                            qtd.toString(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = if (tokens.usarMonoNumeros) FontFamily.Monospace else FontFamily.Default,
+                            color = tokens.textoSecundario,
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Box(
                     Modifier
+                        .escalaPressionado(interactionFechar, 0.9f)
                         .size(38.dp)
                         .clip(RoundedCornerShape(tokens.raioBotao))
-                        .clickable(onClick = acoes::fechar)
+                        .clickable(interactionSource = interactionFechar, indication = null, onClick = acoes::fechar)
                         .semantics { contentDescription = "Fechar gaveta" },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -473,6 +527,8 @@ private fun PainelArvore(
         // Barra de criação: + Novo caderno e + Pasta.
         val formaBotao = RoundedCornerShape(tokens.raioBotao)
         val alturaBotao = if (tokens.densidadeCompacta) 38.dp else 42.dp
+        val interactionNovoCaderno = remember { MutableInteractionSource() }
+        val interactionNovaPasta = remember { MutableInteractionSource() }
         Row(
             Modifier
                 .fillMaxWidth()
@@ -482,11 +538,16 @@ private fun PainelArvore(
         ) {
             Row(
                 Modifier
+                    .escalaPressionado(interactionNovoCaderno, 0.95f)
                     .weight(1f)
                     .heightIn(min = alturaBotao)
                     .clip(formaBotao)
                     .background(tokens.containerAcento.copy(alpha = if (estado.carregada) 1f else 0.5f))
-                    .clickable(enabled = estado.carregada) { acoes.novoCaderno(null) }
+                    .clickable(
+                        interactionSource = interactionNovoCaderno,
+                        indication = null,
+                        enabled = estado.carregada,
+                    ) { acoes.novoCaderno(null) }
                     .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -506,11 +567,16 @@ private fun PainelArvore(
             }
             Row(
                 Modifier
+                    .escalaPressionado(interactionNovaPasta, 0.95f)
                     .heightIn(min = alturaBotao)
                     .clip(formaBotao)
                     .background(tokens.superficieCard.copy(alpha = if (estado.carregada) 1f else 0.5f))
                     .border(tokens.larguraBorda, tokens.borda, formaBotao)
-                    .clickable(enabled = estado.carregada) { abrirDialogo(Dialogo.NovaPasta(null)) }
+                    .clickable(
+                        interactionSource = interactionNovaPasta,
+                        indication = null,
+                        enabled = estado.carregada,
+                    ) { abrirDialogo(Dialogo.NovaPasta(null)) }
                     .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -531,131 +597,153 @@ private fun PainelArvore(
 
         HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
 
-        if (!estado.carregada) {
-            Box(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("Carregando…", fontSize = 14.sp, color = tokens.textoSecundario)
-            }
-        } else if (emBusca) {
-            if (resultadosBusca.isEmpty()) {
-                Box(
-                    Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+        val modoLista = when {
+            !estado.carregada -> 0
+            emBusca -> 1
+            else -> 2
+        }
+        AnimatedContent(
+            targetState = modoLista,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "modoListaGaveta",
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { modo ->
+            when (modo) {
+                0 -> Box(
+                    Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario.copy(alpha = 0.6f)) {
-                            IconeBuscar(Modifier.size(28.dp))
+                    Text("Carregando…", fontSize = 14.sp, color = tokens.textoSecundario)
+                }
+                1 -> if (resultadosBusca.isEmpty()) {
+                    Box(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            EmblemaEstadoVazio(
+                                corAcento = tokens.acento,
+                                corFundo = tokens.superficieCard,
+                            ) {
+                                CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario) {
+                                    IconeBuscar(Modifier.size(30.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Nenhum resultado para \"${busca.trim()}\"",
+                                fontSize = 14.sp,
+                                color = tokens.textoSecundario,
+                            )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Nenhum resultado para \"${busca.trim()}\"",
-                            fontSize = 14.sp,
-                            color = tokens.textoSecundario,
-                        )
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 6.dp),
+                    ) {
+                        items(resultadosBusca, key = { it.no.id }) { res ->
+                            val n = res.no
+                            val atual = n.id == estado.cadernoAtual
+                            val dataEdicao = if (n.tipo == TipoNo.CADERNO) {
+                                estado.editadoEm[n.id]?.let { Datas.editado(it, agora) }
+                            } else {
+                                null
+                            }
+                            val subtitulo = listOfNotNull(res.caminhoPasta, dataEdicao)
+                                .joinToString(" · ")
+                                .takeIf { it.isNotEmpty() }
+                            LinhaResultadoBusca(
+                                no = n,
+                                aberta = n.id in estado.pastasAbertas,
+                                atual = atual,
+                                subtitulo = subtitulo,
+                                modifier = Modifier.animateItem(),
+                                aoTocar = {
+                                    if (n.tipo == TipoNo.PASTA) {
+                                        // Expande o caminho até a pasta para deixá-la visível ao limpar a busca.
+                                        val idsCaminho = a.caminho(n.id).map { it.id } + n.id
+                                        for (pid in idsCaminho) {
+                                            if (pid !in estado.pastasAbertas) acoes.alternarPasta(pid)
+                                        }
+                                        busca = ""
+                                    } else {
+                                        acoes.abrirCaderno(n.id)
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
-            } else {
-                LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
+                else -> LazyColumn(
+                    Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(vertical = 6.dp),
                 ) {
-                    items(resultadosBusca, key = { it.no.id }) { res ->
-                        val n = res.no
-                        val atual = n.id == estado.cadernoAtual
-                        val dataEdicao = if (n.tipo == TipoNo.CADERNO) {
-                            estado.editadoEm[n.id]?.let { Datas.editado(it, agora) }
-                        } else {
-                            null
-                        }
-                        val subtitulo = listOfNotNull(res.caminhoPasta, dataEdicao)
-                            .joinToString(" · ")
-                            .takeIf { it.isNotEmpty() }
-                        LinhaResultadoBusca(
+                    items(linhas, key = { it.no.id }) { l ->
+                        val n = l.no
+                        val destinoDaLinha = Destino(if (n.tipo == TipoNo.PASTA) n.id else a.mae(n.id))
+                        DisposableEffect(n.id) { onDispose { alvos.remove(n.id) } }
+                        LinhaArvore(
                             no = n,
+                            nivel = l.nivel,
                             aberta = n.id in estado.pastasAbertas,
-                            atual = atual,
-                            subtitulo = subtitulo,
-                            aoTocar = {
-                                if (n.tipo == TipoNo.PASTA) {
-                                    // Expande o caminho até a pasta para deixá-la visível ao limpar a busca.
-                                    val idsCaminho = a.caminho(n.id).map { it.id } + n.id
-                                    for (pid in idsCaminho) {
-                                        if (pid !in estado.pastasAbertas) acoes.alternarPasta(pid)
-                                    }
-                                    busca = ""
-                                } else {
-                                    acoes.abrirCaderno(n.id)
+                            atual = n.id == estado.cadernoAtual,
+                            destacada = arrastando != null && n.tipo == TipoNo.PASTA && destinoAtual == Destino(n.id),
+                            esmaecida = arrastando?.id == n.id,
+                            quantidadeFilhos = if (n.tipo == TipoNo.PASTA) a.filhos(n.id).size else 0,
+                            subtitulo = if (n.tipo == TipoNo.CADERNO) estado.editadoEm[n.id]?.let { Datas.editado(it, agora) } else null,
+                            modifier = Modifier.animateItem(),
+                            aoTocar = { if (n.tipo == TipoNo.PASTA) acoes.alternarPasta(n.id) else acoes.abrirCaderno(n.id) },
+                            aoPosicionar = { r -> alvos[n.id] = r to destinoDaLinha },
+                            aoComecarArrasto = { p -> aoComecarArrasto(n, p) },
+                            aoArrastar = aoArrastar,
+                            aoSoltar = aoSoltar,
+                            aoCancelarArrasto = aoCancelarArrasto,
+                        ) { fecharMenu ->
+                            if (n.tipo == TipoNo.PASTA) {
+                                ItemMenu("Novo caderno aqui", fecharMenu, icone = { IconeMaisCaderno() }) {
+                                    acoes.novoCaderno(n.id)
                                 }
-                            },
-                        )
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 6.dp),
-            ) {
-                items(linhas, key = { it.no.id }) { l ->
-                    val n = l.no
-                    val destinoDaLinha = Destino(if (n.tipo == TipoNo.PASTA) n.id else a.mae(n.id))
-                    DisposableEffect(n.id) { onDispose { alvos.remove(n.id) } }
-                    LinhaArvore(
-                        no = n,
-                        nivel = l.nivel,
-                        aberta = n.id in estado.pastasAbertas,
-                        atual = n.id == estado.cadernoAtual,
-                        destacada = arrastando != null && n.tipo == TipoNo.PASTA && destinoAtual == Destino(n.id),
-                        esmaecida = arrastando?.id == n.id,
-                        quantidadeFilhos = if (n.tipo == TipoNo.PASTA) a.filhos(n.id).size else 0,
-                        subtitulo = if (n.tipo == TipoNo.CADERNO) estado.editadoEm[n.id]?.let { Datas.editado(it, agora) } else null,
-                        aoTocar = { if (n.tipo == TipoNo.PASTA) acoes.alternarPasta(n.id) else acoes.abrirCaderno(n.id) },
-                        aoPosicionar = { r -> alvos[n.id] = r to destinoDaLinha },
-                        aoComecarArrasto = { p -> aoComecarArrasto(n, p) },
-                        aoArrastar = aoArrastar,
-                        aoSoltar = aoSoltar,
-                        aoCancelarArrasto = aoCancelarArrasto,
-                    ) { fecharMenu ->
-                        if (n.tipo == TipoNo.PASTA) {
-                            ItemMenu("Novo caderno aqui", fecharMenu, icone = { IconeMaisCaderno() }) {
-                                acoes.novoCaderno(n.id)
+                                ItemMenu("Nova pasta aqui", fecharMenu, icone = { IconeMaisPasta() }) {
+                                    abrirDialogo(Dialogo.NovaPasta(n.id))
+                                }
+                                HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
                             }
-                            ItemMenu("Nova pasta aqui", fecharMenu, icone = { IconeMaisPasta() }) {
-                                abrirDialogo(Dialogo.NovaPasta(n.id))
+                            ItemMenu("Renomear", fecharMenu, icone = { IconeRenomear() }) {
+                                abrirDialogo(Dialogo.Renomear(n))
+                            }
+                            ItemMenu("Mover para…", fecharMenu, icone = { IconeMover() }) {
+                                abrirDialogo(Dialogo.MoverPara(n))
                             }
                             HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
-                        }
-                        ItemMenu("Renomear", fecharMenu, icone = { IconeRenomear() }) {
-                            abrirDialogo(Dialogo.Renomear(n))
-                        }
-                        ItemMenu("Mover para…", fecharMenu, icone = { IconeMover() }) {
-                            abrirDialogo(Dialogo.MoverPara(n))
-                        }
-                        HorizontalDivider(thickness = tokens.larguraBorda, color = tokens.borda)
-                        ItemMenu(
-                            "Mover para a Lixeira",
-                            fecharMenu,
-                            perigo = true,
-                            icone = { IconeLixeira(Modifier.size(18.dp)) },
-                        ) {
-                            acoes.paraLixeira(n.id)
+                            ItemMenu(
+                                "Mover para a Lixeira",
+                                fecharMenu,
+                                perigo = true,
+                                icone = { IconeLixeira(Modifier.size(18.dp)) },
+                            ) {
+                                acoes.paraLixeira(n.id)
+                            }
                         }
                     }
-                }
-                if (linhas.isEmpty()) {
-                    item {
-                        Box(
-                            Modifier.fillParentMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario.copy(alpha = 0.6f)) {
-                                    IconeCaderno(modifier = Modifier.size(30.dp))
+                    if (linhas.isEmpty()) {
+                        item {
+                            Box(
+                                Modifier.fillParentMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    EmblemaEstadoVazio(
+                                        corAcento = tokens.acento,
+                                        corFundo = tokens.superficieCard,
+                                    ) {
+                                        CompositionLocalProvider(LocalContentColor provides tokens.acento) {
+                                            IconeCaderno(destaque = true, modifier = Modifier.size(32.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("Nenhum caderno.", fontSize = 14.sp, color = tokens.textoSecundario)
                                 }
-                                Spacer(Modifier.height(10.dp))
-                                Text("Nenhum caderno.", fontSize = 14.sp, color = tokens.textoSecundario)
                             }
                         }
                     }
@@ -692,13 +780,22 @@ private fun PainelArvore(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        naLixeira.toString(),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = if (tokens.usarMonoNumeros) FontFamily.Monospace else FontFamily.Default,
-                        color = tokens.perigo,
-                    )
+                    AnimatedContent(
+                        targetState = naLixeira,
+                        transitionSpec = {
+                            (slideInVertically { -it / 2 } + fadeIn(tween(160)))
+                                .togetherWith(slideOutVertically { it / 2 } + fadeOut(tween(120)))
+                        },
+                        label = "qtdLixeira",
+                    ) { qtd ->
+                        Text(
+                            qtd.toString(),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = if (tokens.usarMonoNumeros) FontFamily.Monospace else FontFamily.Default,
+                            color = tokens.perigo,
+                        )
+                    }
                 }
             }
         }
@@ -725,13 +822,14 @@ private fun LinhaResultadoBusca(
     aberta: Boolean,
     atual: Boolean,
     subtitulo: String?,
+    modifier: Modifier = Modifier,
     aoTocar: () -> Unit,
 ) {
     val tokens = LocalTokensVisual.current
     val formaLinha = RoundedCornerShape(tokens.raioBotao)
     val fundo = if (atual) tokens.superficieCardAtivo else Color.Transparent
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .clip(formaLinha)
@@ -780,6 +878,7 @@ private fun LinhaArvore(
     esmaecida: Boolean,
     quantidadeFilhos: Int,
     subtitulo: String?,
+    modifier: Modifier = Modifier,
     aoTocar: () -> Unit,
     aoPosicionar: (Rect) -> Unit,
     aoComecarArrasto: (Offset) -> Unit,
@@ -797,11 +896,14 @@ private fun LinhaArvore(
     var menuAberto by remember { mutableStateOf(false) }
 
     val formaLinha = RoundedCornerShape(tokens.raioBotao)
-    val fundo = when {
-        destacada -> tokens.containerAcento
-        atual -> tokens.superficieCardAtivo
-        else -> Color.Transparent
-    }
+    val fundo by animateColorAsState(
+        targetValue = when {
+            destacada -> tokens.containerAcento
+            atual -> tokens.superficieCardAtivo
+            else -> Color.Transparent
+        },
+        label = "fundoLinhaArvore",
+    )
     val alturaMin = when {
         tokens.densidadeCompacta && subtitulo != null -> 48.dp
         tokens.densidadeCompacta -> 40.dp
@@ -810,7 +912,7 @@ private fun LinhaArvore(
     }
 
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 1.dp)
             .clip(formaLinha)
@@ -938,6 +1040,7 @@ private fun PainelLixeira(estado: EstadoGaveta, acoes: AcoesArvore, abrirDialogo
     val tokens = LocalTokensVisual.current
     val itens = estado.arvore.lixeira()
     val agora = remember { System.currentTimeMillis() }
+    val interactionVoltar = remember { MutableInteractionSource() }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
@@ -945,9 +1048,10 @@ private fun PainelLixeira(estado: EstadoGaveta, acoes: AcoesArvore, abrirDialogo
         ) {
             Box(
                 Modifier
+                    .escalaPressionado(interactionVoltar, 0.9f)
                     .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(tokens.raioBotao))
-                    .clickable { estado.vendoLixeira = false }
+                    .clickable(interactionSource = interactionVoltar, indication = null) { estado.vendoLixeira = false }
                     .semantics { contentDescription = "Voltar para cadernos" },
                 contentAlignment = Alignment.Center,
             ) {
@@ -977,8 +1081,13 @@ private fun PainelLixeira(estado: EstadoGaveta, acoes: AcoesArvore, abrirDialogo
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario.copy(alpha = 0.55f)) {
-                        IconeLixeira(Modifier.size(34.dp))
+                    EmblemaEstadoVazio(
+                        corAcento = tokens.textoSecundario,
+                        corFundo = tokens.superficieCard,
+                    ) {
+                        CompositionLocalProvider(LocalContentColor provides tokens.textoSecundario) {
+                            IconeLixeira(Modifier.size(34.dp))
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -1004,8 +1113,10 @@ private fun PainelLixeira(estado: EstadoGaveta, acoes: AcoesArvore, abrirDialogo
             ) {
                 items(itens, key = { it.id }) { n ->
                     var menuAberto by remember { mutableStateOf(false) }
+                    val interactionRestaurar = remember { MutableInteractionSource() }
                     Row(
                         Modifier
+                            .animateItem()
                             .fillMaxWidth()
                             .clip(formaCard)
                             .background(tokens.superficieCard)
@@ -1040,9 +1151,10 @@ private fun PainelLixeira(estado: EstadoGaveta, acoes: AcoesArvore, abrirDialogo
                         Spacer(Modifier.width(6.dp))
                         Row(
                             Modifier
+                                .escalaPressionado(interactionRestaurar, 0.93f)
                                 .clip(RoundedCornerShape(tokens.raioBotao))
                                 .background(tokens.containerAcento)
-                                .clickable { acoes.restaurar(n.id) }
+                                .clickable(interactionSource = interactionRestaurar, indication = null) { acoes.restaurar(n.id) }
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

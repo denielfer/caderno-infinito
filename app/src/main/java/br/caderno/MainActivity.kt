@@ -20,6 +20,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
@@ -70,6 +73,7 @@ import br.caderno.ui.FaixaEscolherLugar
 import br.caderno.ui.Fundo
 import br.caderno.ui.HistoricoVisitas
 import br.caderno.ui.GavetaArvore
+import br.caderno.ui.IndicadorFerramenta
 import br.caderno.ui.IndicadorZoom
 import br.caderno.ui.LayoutBarra
 import br.caderno.ui.PapelFundo
@@ -99,8 +103,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var gaveta: ComposeView
     private lateinit var botaoSairFoco: ComposeView
     private lateinit var hudZoom: ComposeView
+    private lateinit var hudFerramenta: FrameLayout
     private lateinit var faixaLugar: ComposeView
     private val estadoGaveta = EstadoGaveta()
+    private var escolhendoLugar by mutableStateOf(false)
     private var sessao: SessaoCaderno? = null
     private var sessaoArvore: SessaoArvore? = null
     private var idCaderno = ""
@@ -159,7 +165,7 @@ class MainActivity : ComponentActivity() {
         override fun abrirArvore() = abrirGaveta()
         override fun desfazer() = canvas.desfazer()
         override fun refazer() = canvas.refazer()
-        override fun centralizar() = canvas.centralizar()
+        override fun centralizar() = canvas.centralizar(animar = true)
         override fun definirFundo(fundo: Fundo) = canvas.definirFundo(fundo)
         override fun definirPapel(papel: PapelFundo) = canvas.definirPapel(papel)
         override fun quantidadeTracos() = canvas.quantidadeTracos
@@ -249,9 +255,34 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
             setContent {
                 CadernoTema(estado.estiloVisual, estado.modoTema) {
-                    BotaoSairFoco { estado.modoFoco = false }
+                    BotaoSairFoco(
+                        visivel = estado.modoFoco,
+                        aoSumir = { if (!estado.modoFoco) visibility = View.GONE },
+                    ) { estado.modoFoco = false }
                 }
             }
+        }
+
+        hudFerramenta = object : FrameLayout(this) {
+            override fun dispatchTouchEvent(ev: MotionEvent?) = false
+        }.apply {
+            visibility = View.GONE
+            addView(
+                ComposeView(this@MainActivity).apply {
+                    setContent {
+                        CadernoTema(estado.estiloVisual, estado.modoTema) {
+                            IndicadorFerramenta(
+                                estado = estado,
+                                ocultar = escolhendoLugar,
+                                aoMudarVisibilidade = { visivel ->
+                                    hudFerramenta.visibility = if (visivel) View.VISIBLE else View.GONE
+                                },
+                            )
+                        }
+                    }
+                },
+                FrameLayout.LayoutParams(WRAP, WRAP),
+            )
         }
 
         hudZoom = ComposeView(this).apply {
@@ -281,7 +312,12 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
             setContent {
                 CadernoTema(estado.estiloVisual, estado.modoTema) {
-                    FaixaEscolherLugar(aoCancelar = { terminarEscolha(ligar = false) }, aoLigar = { terminarEscolha(ligar = true) })
+                    FaixaEscolherLugar(
+                        visivel = escolhendoLugar,
+                        aoSumir = { if (!escolhendoLugar) visibility = View.GONE },
+                        aoCancelar = { terminarEscolha(ligar = false) },
+                        aoLigar = { terminarEscolha(ligar = true) },
+                    )
                 }
             }
         }
@@ -295,6 +331,13 @@ class MainActivity : ComponentActivity() {
                 FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply {
                     val m = (12 * dens).toInt()
                     setMargins(m, m, 0, 0)
+                },
+            )
+            addView(
+                hudFerramenta,
+                FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    val m = (20 * dens).toInt()
+                    setMargins(0, 0, 0, m)
                 },
             )
             addView(
@@ -322,9 +365,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { estado.posicaoFlutuante }.collect { posicionarFlutuante() } }
         lifecycleScope.launch { snapshotFlow { estado.estiloVisual to estado.modoTema }.collect { sincronizarTema() } }
         lifecycleScope.launch {
+            var primeiroFoco = true
             snapshotFlow { estado.modoFoco }.collect { foco ->
-                barra.visibility = if (foco) View.GONE else View.VISIBLE
-                botaoSairFoco.visibility = if (foco) View.VISIBLE else View.GONE
+                if (primeiroFoco) {
+                    primeiroFoco = false
+                    barra.visibility = if (foco) View.GONE else View.VISIBLE
+                    botaoSairFoco.visibility = if (foco) View.VISIBLE else View.GONE
+                    return@collect
+                }
+                animarModoFoco(foco)
             }
         }
         lifecycleScope.launch {
@@ -384,10 +433,10 @@ class MainActivity : ComponentActivity() {
                 canvas.conectar(sess, tinta)
                 val vp = prefs().getString("vp_$id", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
                 when {
-                    lugar != null -> canvas.irPara(lugar)
+                    lugar != null -> canvas.irPara(lugar, animar = false)
                     vista != null -> canvas.restaurarViewport(vista)
                     vp != null -> canvas.restaurarViewport(vp.toFloatArray())
-                    else -> canvas.centralizar()
+                    else -> canvas.centralizar(animar = false)
                 }
                 depois?.invoke()
                 compartilhadoPendente?.let { compartilhadoPendente = null; receberCompartilhado(it) }
@@ -713,7 +762,7 @@ class MainActivity : ComponentActivity() {
                 if (d.id == idCaderno && d.lugar == null) return avisar("Esse link é para este caderno")
                 historico.empilhar(HistoricoVisitas.Visita(idCaderno, canvas.estadoViewport()))
                 atualizarVoltar()
-                if (d.id == idCaderno) canvas.irPara(d.lugar!!) else abrirCaderno(d.id, lugar = d.lugar)
+                if (d.id == idCaderno) canvas.irPara(d.lugar!!, animar = true) else abrirCaderno(d.id, lugar = d.lugar)
             }
             is Destino.Pasta -> {
                 if (!cartao.valido) return avisar(if (a.no(d.id) != null) "Essa pasta está na Lixeira" else "Essa pasta foi apagada")
@@ -790,6 +839,7 @@ class MainActivity : ComponentActivity() {
     private fun comecarEscolha(destino: String) {
         escolha = EscolhaLugar(idCaderno, canvas.estadoViewport())
         faixaLugar.visibility = View.VISIBLE
+        escolhendoLugar = true
         atualizarVoltar()
         if (destino != idCaderno) abrirCaderno(destino)
     }
@@ -799,7 +849,7 @@ class MainActivity : ComponentActivity() {
         val e = escolha ?: return
         val destino = Destino.Caderno(idCaderno, canvas.lugarAtual())
         escolha = null
-        faixaLugar.visibility = View.GONE
+        escolhendoLugar = false
         atualizarVoltar()
         val inserir = { if (ligar) canvas.inserirLink(destino) }
         if (e.origem == idCaderno) {
@@ -884,6 +934,8 @@ class MainActivity : ComponentActivity() {
     private fun aplicarLayout(l: LayoutBarra) {
         if (layoutAplicado == l) return
         layoutAplicado = l
+        barra.animate().cancel()
+        barra.alpha = 1f
         (canvas.parent as? ViewGroup)?.removeView(canvas)
         (barra.parent as? ViewGroup)?.removeView(barra)
         conteudo.removeAllViews()
@@ -924,6 +976,58 @@ class MainActivity : ComponentActivity() {
         val x = (barra.translationX + dx).coerceIn(0f, livreX.toFloat())
         val y = (barra.translationY + dy).coerceIn(0f, livreY.toFloat())
         estado.moverFlutuante(x / livreX, y / livreY)
+    }
+
+    private fun animarModoFoco(foco: Boolean) {
+        val dens = resources.displayMetrics.density
+        val desl = 28f * dens
+        val layout = estado.layoutBarra
+        val baseX: Float
+        val baseY: Float
+        if (layout == LayoutBarra.FLUTUANTE) {
+            val (fx, fy) = estado.posicaoFlutuante
+            baseX = fx * (conteudo.width - barra.width).coerceAtLeast(0)
+            baseY = fy * (conteudo.height - barra.height).coerceAtLeast(0)
+        } else {
+            baseX = 0f
+            baseY = 0f
+        }
+        val offX = when (layout) {
+            LayoutBarra.LATERAL_ESQUERDA -> -desl
+            LayoutBarra.LATERAL_DIREITA -> desl
+            else -> 0f
+        }
+        val offY = when (layout) {
+            LayoutBarra.TOPO, LayoutBarra.FLUTUANTE -> -desl
+            else -> 0f
+        }
+
+        barra.animate().cancel()
+        if (foco) {
+            botaoSairFoco.visibility = View.VISIBLE
+            barra.animate()
+                .alpha(0f)
+                .translationX(baseX + offX)
+                .translationY(baseY + offY)
+                .setDuration(220L)
+                .withEndAction {
+                    if (estado.modoFoco) barra.visibility = View.GONE
+                }
+                .start()
+        } else {
+            if (barra.visibility != View.VISIBLE) {
+                barra.alpha = 0f
+                barra.translationX = baseX + offX
+                barra.translationY = baseY + offY
+                barra.visibility = View.VISIBLE
+            }
+            barra.animate()
+                .alpha(1f)
+                .translationX(baseX)
+                .translationY(baseY)
+                .setDuration(220L)
+                .start()
+        }
     }
 
     private fun sincronizarTema() {
