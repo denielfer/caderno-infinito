@@ -2,6 +2,8 @@ package br.caderno.ui
 
 import android.content.Context
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +13,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -371,6 +374,16 @@ private val TokensPadrao = criarTokensVisual(
 val LocalTokensVisual = staticCompositionLocalOf { TokensPadrao }
 
 @Composable
+private fun animarCorTema(alvo: Color, rotulo: String): Color {
+    val animada by animateColorAsState(
+        targetValue = alvo,
+        animationSpec = tween(CadernoMotion.duracaoTemaMs),
+        label = rotulo,
+    )
+    return animada
+}
+
+@Composable
 fun CadernoTema(
     estilo: EstiloVisual,
     modoTema: ModoTema,
@@ -379,7 +392,26 @@ fun CadernoTema(
     val context = LocalContext.current
     val escuro = resolverEscuro(modoTema, isSystemInDarkTheme())
     val scheme = criarColorScheme(estilo, escuro, context)
-    val tokens = criarTokensVisual(estilo, escuro, scheme)
+    val base = criarTokensVisual(estilo, escuro, scheme)
+    val tokens = base.copy(
+        fundoJanela = animarCorTema(base.fundoJanela, "fundoJanela"),
+        superficieBarra = animarCorTema(base.superficieBarra, "superficieBarra"),
+        superficieBarraFlutuante = animarCorTema(base.superficieBarraFlutuante, "superficieBarraFlutuante"),
+        superficiePainel = animarCorTema(base.superficiePainel, "superficiePainel"),
+        superficieGaveta = animarCorTema(base.superficieGaveta, "superficieGaveta"),
+        superficieCard = animarCorTema(base.superficieCard, "superficieCard"),
+        superficieCardAtivo = animarCorTema(base.superficieCardAtivo, "superficieCardAtivo"),
+        borda = animarCorTema(base.borda, "borda"),
+        bordaForte = animarCorTema(base.bordaForte, "bordaForte"),
+        acento = animarCorTema(base.acento, "acento"),
+        sobreAcento = animarCorTema(base.sobreAcento, "sobreAcento"),
+        containerAcento = animarCorTema(base.containerAcento, "containerAcento"),
+        sobreContainerAcento = animarCorTema(base.sobreContainerAcento, "sobreContainerAcento"),
+        textoPrincipal = animarCorTema(base.textoPrincipal, "textoPrincipal"),
+        textoSecundario = animarCorTema(base.textoSecundario, "textoSecundario"),
+        perigo = animarCorTema(base.perigo, "perigo"),
+        containerPerigo = animarCorTema(base.containerPerigo, "containerPerigo"),
+    )
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalTokensVisual provides tokens) {
             content()

@@ -129,6 +129,10 @@ class Permanencia(val esperaMs: Long) {
     /** Quanto falta para [pronto], ou null se não há o que esperar. */
     fun restante(t: Long): Long? = if (alvo == null || bloqueado) null else max(0L, desde + esperaMs - t)
 
+    /** Fração (0..1) do tempo de permanência decorrido para o alvo atual. */
+    fun progresso(t: Long): Float =
+        if (alvo == null || bloqueado || esperaMs <= 0L) 0f else ((t - desde).toFloat() / esperaMs).coerceIn(0f, 1f)
+
     fun pronto(t: Long) = alvo != null && !bloqueado && t - desde >= esperaMs
 
     fun bloquear() {

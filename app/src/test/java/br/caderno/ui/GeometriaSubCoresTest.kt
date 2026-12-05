@@ -127,4 +127,20 @@ class GeometriaSubCoresTest {
         p.atualizar(4, 7000)
         assertTrue(p.pronto(7500))
     }
+
+    @Test
+    fun permanenciaReportaProgressoDeZeroAUm() {
+        val p = Permanencia(500)
+        assertEquals(0f, p.progresso(1000), 1e-4f)
+        p.atualizar(2, 1000)
+        assertEquals(0f, p.progresso(1000), 1e-4f)
+        assertEquals(0.5f, p.progresso(1250), 1e-4f)
+        assertEquals(1f, p.progresso(1500), 1e-4f)
+        assertEquals(1f, p.progresso(2000), 1e-4f)
+        p.bloquear()
+        assertEquals(0f, p.progresso(2000), 1e-4f)
+        p.atualizar(3, 2000)
+        p.limpar()
+        assertEquals(0f, p.progresso(2250), 1e-4f)
+    }
 }
