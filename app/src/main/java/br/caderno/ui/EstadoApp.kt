@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import br.caderno.Sensibilidade
 import br.caderno.modelo.TipoPincel
+import br.caderno.tela.AtalhoBotao
+import br.caderno.tela.AtalhosCaneta
+import br.caderno.tela.BotoesCaneta
 
 enum class Ferramenta { CANETA, BORRACHA, LACO }
 
@@ -152,8 +155,8 @@ class EstadoApp(private val prefs: SharedPreferences) {
     var posicaoFlutuante by mutableStateOf(prefs.getFloat("flut_x", 0.5f) to prefs.getFloat("flut_y", 0.02f))
         private set
 
-    /** false: botão de baixo (primário) = borracha, de cima (secundário) = cores. true: invertido. */
-    var trocarBotoesCaneta by mutableStateOf(prefs.getBoolean("trocar_botoes", false))
+    /** O que cada botão da caneta faz ao clicar e ao segurar (Ajustes > Caneta). */
+    var atalhosCaneta by mutableStateOf(AtalhosCaneta.ler { prefs.getString(it, null) })
         private set
 
     var diagnostico by mutableStateOf(prefs.getBoolean("diagnostico", false))
@@ -262,9 +265,17 @@ class EstadoApp(private val prefs: SharedPreferences) {
         prefs.edit().putFloat("flut_x", posicaoFlutuante.first).putFloat("flut_y", posicaoFlutuante.second).apply()
     }
 
-    fun escolherTrocarBotoes(v: Boolean) {
-        trocarBotoesCaneta = v
-        prefs.edit().putBoolean("trocar_botoes", v).apply()
+    fun escolherAtalho(b: BotoesCaneta.Botao, atalho: AtalhoBotao) {
+        atalhosCaneta = atalhosCaneta.com(b, atalho)
+        // "trocar_botoes" era o antigo "Inverter os botões", trocado pelos atalhos.
+        prefs.edit().putString(AtalhosCaneta.chave(b), atalho.codificar()).remove("trocar_botoes").apply()
+    }
+
+    fun restaurarAtalhosPadrao() {
+        atalhosCaneta = AtalhosCaneta.PADRAO_TODOS
+        val ed = prefs.edit().remove("trocar_botoes")
+        BotoesCaneta.Botao.entries.forEach { ed.remove(AtalhosCaneta.chave(it)) }
+        ed.apply()
     }
 
     fun escolherDiagnostico(v: Boolean) {
