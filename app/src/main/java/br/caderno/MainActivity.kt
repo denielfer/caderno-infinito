@@ -1,14 +1,14 @@
 package br.caderno
 
-import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -19,12 +19,13 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import android.provider.Settings
@@ -49,13 +50,21 @@ import br.caderno.ui.AcoesArvore
 import br.caderno.ui.AcoesCanvas
 import br.caderno.ui.AnelDeCoresView
 import br.caderno.ui.BarraFerramentas
+import br.caderno.ui.BotaoSairFoco
+import br.caderno.ui.CadernoTema
 import br.caderno.ui.Datas
+import br.caderno.ui.DialogoImportarPdf
 import br.caderno.ui.EstadoApp
 import br.caderno.ui.EstadoGaveta
 import br.caderno.ui.Ferramenta
 import br.caderno.ui.Fundo
 import br.caderno.ui.GavetaArvore
+import br.caderno.ui.IndicadorZoom
 import br.caderno.ui.LayoutBarra
+import br.caderno.ui.PapelFundo
+import br.caderno.ui.PdfPendente
+import br.caderno.ui.resolverEscuro
+import br.caderno.ui.tokensParaView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -75,7 +84,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var barra: ComposeView
     private lateinit var anel: AnelDeCoresView
     private lateinit var conteudo: FrameLayout
+    private lateinit var raiz: Raiz
     private lateinit var gaveta: ComposeView
+    private lateinit var botaoSairFoco: ComposeView
+    private lateinit var hudZoom: ComposeView
     private val estadoGaveta = EstadoGaveta()
     private var sessao: SessaoCaderno? = null
     private var sessaoArvore: SessaoArvore? = null
@@ -130,6 +142,7 @@ class MainActivity : ComponentActivity() {
         override fun refazer() = canvas.refazer()
         override fun centralizar() = canvas.centralizar()
         override fun definirFundo(fundo: Fundo) = canvas.definirFundo(fundo)
+        override fun definirPapel(papel: PapelFundo) = canvas.definirPapel(papel)
         override fun quantidadeTracos() = canvas.quantidadeTracos
         override fun limparCaderno() = canvas.limparTudo()
         override fun inserirImagem() = escolherImagens.launch(arrayOf("image/*"))
@@ -173,7 +186,7 @@ class MainActivity : ComponentActivity() {
 
         barra = ComposeView(this).apply {
             setContent {
-                MaterialTheme {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
                     val l = estado.layoutBarra
                     BarraFerramentas(
                         estado = estado,
@@ -200,16 +213,61 @@ class MainActivity : ComponentActivity() {
         gaveta = ComposeView(this).apply {
             visibility = View.GONE
             setContent {
-                MaterialTheme {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
                     GavetaArvore(estadoGaveta, acoesArvore, aoSumir = { if (!estadoGaveta.aberta) visibility = View.GONE })
                 }
             }
         }
 
+        botaoSairFoco = ComposeView(this).apply {
+            visibility = View.GONE
+            setContent {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
+                    BotaoSairFoco { estado.modoFoco = false }
+                }
+            }
+        }
+
+        hudZoom = ComposeView(this).apply {
+            setContent {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
+                    IndicadorZoom(estado) { acoes.centralizar() }
+                    estado.pdfPendente?.let { pdf ->
+                        DialogoImportarPdf(
+                            titulo = pdf.titulo,
+                            aoCadernoNovo = {
+                                estado.pdfPendente = null
+                                pdfEmCadernoNovo(pdf.uri)
+                            },
+                            aoInserirAqui = {
+                                estado.pdfPendente = null
+                                pdfNoCadernoAberto(pdf.uri)
+                            },
+                            aoCancelar = { estado.pdfPendente = null },
+                        )
+                    }
+                }
+            }
+        }
+
         conteudo = FrameLayout(this)
-        val raiz = Raiz().apply {
-            setBackgroundColor(Color.WHITE)
+        val dens = resources.displayMetrics.density
+        raiz = Raiz().apply {
             addView(conteudo, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(
+                botaoSairFoco,
+                FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply {
+                    val m = (12 * dens).toInt()
+                    setMargins(m, m, 0, 0)
+                },
+            )
+            addView(
+                hudZoom,
+                FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply {
+                    val m = (16 * dens).toInt()
+                    setMargins(0, 0, m, m)
+                },
+            )
             addView(gaveta, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(anel, FrameLayout.LayoutParams(MATCH, MATCH))
         }
@@ -220,10 +278,18 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(raiz)
         aplicarLayout(estado.layoutBarra)
+        sincronizarTema()
 
         lifecycleScope.launch { snapshotFlow { estado.layoutBarra }.collect { aplicarLayout(it) } }
         lifecycleScope.launch { snapshotFlow { estado.ferramenta }.collect { canvas.ferramentaMudou() } }
         lifecycleScope.launch { snapshotFlow { estado.posicaoFlutuante }.collect { posicionarFlutuante() } }
+        lifecycleScope.launch { snapshotFlow { estado.estiloVisual to estado.modoTema }.collect { sincronizarTema() } }
+        lifecycleScope.launch {
+            snapshotFlow { estado.modoFoco }.collect { foco ->
+                barra.visibility = if (foco) View.GONE else View.VISIBLE
+                botaoSairFoco.visibility = if (foco) View.VISIBLE else View.GONE
+            }
+        }
         lifecycleScope.launch {
             while (true) {
                 if (estado.diagnostico) estado.textoDiagnostico = canvas.textoDiagnostico()
@@ -258,6 +324,7 @@ class MainActivity : ComponentActivity() {
         }
         idCaderno = id
         estadoGaveta.cadernoAtual = id
+        atualizarNomeCadernoAtual()
         prefs().edit().putString("caderno_atual", id).apply()
         val tinta = CacheTinta()
         val s = SessaoCaderno(File(pastaCadernos, id), id, disp) { principal.post(it) }
@@ -319,14 +386,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun perguntarPdf(uri: Uri) {
-        val titulo = importador.titulo(uri)
-        AlertDialog.Builder(this)
-            .setTitle(titulo ?: "PDF")
-            .setMessage("Abrir como um caderno novo ou inserir as páginas no caderno aberto?")
-            .setPositiveButton("Caderno novo") { _, _ -> pdfEmCadernoNovo(uri) }
-            .setNeutralButton("Inserir aqui") { _, _ -> pdfNoCadernoAberto(uri) }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        estado.pdfPendente = PdfPendente(uri, importador.titulo(uri))
     }
 
     /** As páginas entram no caderno aberto, uma embaixo da outra, a primeira no centro da tela. */
@@ -415,7 +475,10 @@ class MainActivity : ComponentActivity() {
     private fun carregarArvore() {
         val s = SessaoArvore(File(filesDir, "arvore"), disp) { principal.post(it) }
         sessaoArvore = s
-        s.aoMudar = { estadoGaveta.arvore = it }
+        s.aoMudar = {
+            estadoGaveta.arvore = it
+            atualizarNomeCadernoAtual()
+        }
         s.abrir { erro ->
             if (erro != null) {
                 Toast.makeText(this, "Não consegui abrir a lista de cadernos: ${erro.message}", Toast.LENGTH_LONG).show()
@@ -428,8 +491,13 @@ class MainActivity : ComponentActivity() {
             })
             estadoGaveta.arvore = s.arvore
             estadoGaveta.carregada = true
+            atualizarNomeCadernoAtual()
             if (!s.arvore.ativo(idCaderno)) abrirOutroCaderno()
         }
+    }
+
+    private fun atualizarNomeCadernoAtual() {
+        estado.nomeCadernoAtual = sessaoArvore?.arvore?.no(idCaderno)?.nome ?: "Meu caderno"
     }
 
     /** O caderno aberto saiu da árvore (Lixeira): abre o editado por último, ou um novo. */
@@ -671,6 +739,25 @@ class MainActivity : ComponentActivity() {
         val x = (barra.translationX + dx).coerceIn(0f, livreX.toFloat())
         val y = (barra.translationY + dy).coerceIn(0f, livreY.toFloat())
         estado.moverFlutuante(x / livreX, y / livreY)
+    }
+
+    private fun sincronizarTema() {
+        if (!::raiz.isInitialized) return
+        val sistemaEscuro = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val escuro = resolverEscuro(estado.modoTema, sistemaEscuro)
+        val tokens = tokensParaView(estado.estiloVisual, escuro, this)
+        raiz.setBackgroundColor(tokens.fundoJanela.toArgb())
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !escuro
+            isAppearanceLightNavigationBars = !escuro
+        }
+        canvas.atualizarVisual(tokens)
+        anel.atualizarTema(tokens)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        sincronizarTema()
     }
 
     // ------------------------------------------------------------------ ciclo de vida
