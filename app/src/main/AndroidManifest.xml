@@ -10,6 +10,8 @@
 
     <!-- Cópia no PC: fala com o Hub pela rede de casa (HTTP na porta 8766, ver sinc/). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Exigida pelo JobScheduler para jobs com restrição de rede (TarefaSinc). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="false"
