@@ -19,6 +19,14 @@ O botão ☰ na barra, ou um dedo puxado da borda esquerda da tela, abre a gavet
 - **Lixeira:** uma pasta vai com tudo o que tem dentro. Dá para **Restaurar** (volta para a pasta de origem, ou para a raiz se ela não existir mais), **Apagar de vez** um item ou **Esvaziar** tudo. Se o caderno aberto for para a Lixeira, abre o editado mais recentemente (ou um novo).
 - O botão Voltar fecha a Lixeira e depois a gaveta.
 
+## Cópia no PC
+
+Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do PC + código de 6 números que o Hub mostra em *Sincronização de celulares → Parear um celular*). Depois disso, todos os cadernos são copiados para o PC sozinhos: ao abrir o app, alguns segundos depois de cada edição e ao sair. Também dá para **Sincronizar agora** e ver quando foi a última cópia.
+
+- Só funciona na rede de casa, com o Hub aberto e a sincronização ligada nele. Fora de casa, o app tenta de novo quando voltar ao Wi-Fi.
+- Num tablet novo, ou com o app reinstalado, é só parear de novo: os cadernos, pastas e anexos voltam.
+- O PC só guarda a cópia; quem escreve é sempre o tablet. Detalhes em [docs/FORMATO.md](docs/FORMATO.md#sincronização-com-o-pc-fase-5).
+
 ## Canvas infinito
 
 ### Ferramentas
@@ -99,6 +107,11 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `SessaoArvore`: o mesmo para a árvore.
   - `Anexos`: arquivos de imagem e PDF, endereçados pelo SHA-256.
   - `Importador`: traz imagens e PDFs de fora (seletor, câmera, colar, compartilhar).
+- `sinc/`: a cópia no PC.
+  - `PlanoSinc` (testado na JVM): o que mandar, baixar ou apagar.
+  - `Sincronizador` (testado na JVM, contra um Hub de mentira): faz o plano, em blocos, com retomada.
+  - `ClienteAcervo`: o protocolo HTTP do Hub (testado contra um servidor local). `ConfigSinc`: endereço, chave e vistos.
+  - `MotorSinc`: uma sincronização de cada vez no processo. `ControleSinc`: quando sincronizar. `TarefaSinc`: tenta de novo mais tarde.
 - `tela/`: Views do Android.
   - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
   - `CamadaTracos`: desenho por blocos com `RenderNode` e culling.
@@ -108,7 +121,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
 - `ui/`:
   - Barra em Compose, nas 3 posições (`BarraFerramentas`), e diálogo de ajustes.
   - Anel e roda de cores (`AnelDeCoresView`, com a geometria em `GeometriaAnel`).
-  - `EstadoApp`: ferramentas e preferências.
+  - `EstadoApp`: ferramentas e preferências. `SecaoCopiaPc`: a seção Cópia no PC dos ajustes.
   - Gaveta da árvore em Compose (`GavetaArvore`) e datas (`Datas`).
   - `HistoricoVisitas` (testado na JVM): para onde o Voltar leva depois de seguir links. `FaixaEscolherLugar`: a faixa do Ligar aqui. `DialogosLink`: os diálogos do Inserir → Link….
 - O canvas é uma View comum direto na janela, sem `AndroidView` do Compose, para a caneta chegar sem atraso. O traço em andamento é desenhado em front-buffer pelo `InProgressStrokesView`.
