@@ -2,8 +2,11 @@ package br.caderno.modelo
 
 import kotlin.math.max
 
-/** O que mudou na tela: caixa visível antes e depois (null = não estava/não está visível). */
-data class Alteracao(val id: IdElemento, val antes: Retangulo?, val depois: Retangulo?)
+/**
+ * O que mudou na tela: caixa visível antes e depois (null = não estava/não está visível).
+ * [camadaAntes]: a camada em que [antes] estava desenhada, quando o elemento trocou de camada.
+ */
+data class Alteracao(val id: IdElemento, val antes: Retangulo?, val depois: Retangulo?, val camadaAntes: String? = null)
 
 /**
  * Estado de um caderno: a mescla de todos os registros de todos os aparelhos.
@@ -31,6 +34,13 @@ class Cena(val disp: Long) {
 
     /** Muda a cada alteração em camadas ou em quem está nelas (para o painel saber quando reler). */
     var versaoCamadas = 0L
+        private set
+
+    /**
+     * Muda quando a ordem ou a opacidade de alguma camada muda: o desenho muda sem nenhum
+     * elemento mudar (essas propriedades não geram [Alteracao], a tela as lê ao compor).
+     */
+    var versaoAparencia = 0L
         private set
     val indice = IndiceEspacial<IdElemento>()
 
@@ -174,7 +184,7 @@ class Cena(val disp: Long) {
                 val atual = meta[r.chave]
                 if (atual == null || r.versao > atual.versao) {
                     meta[r.chave] = r
-                    Camadas.daChave(r.chave)?.let { (camada, _) -> camadaMudou(camada, saida) }
+                    Camadas.daChave(r.chave)?.let { (camada, prop) -> camadaMudou(camada, prop, saida) }
                     val idVisor = Visor.idDaChave(r.chave)
                     val v = idVisor?.let { elementos[it] as? Visor }
                     if (v != null) {
@@ -245,7 +255,7 @@ class Cena(val disp: Long) {
         entrarNaCamada(r.id, r.camada)
         val el = elementos[r.id] ?: return
         // Muda a ordem de desenho (e talvez a visibilidade): redesenha mesmo com a caixa igual.
-        reindexar(el, sempre = true)?.let { saida += it }
+        reindexar(el, sempre = true)?.let { saida += if (antes != r.camada) it.copy(camadaAntes = antes) else it }
         if (el is Visor) reindexarFilhos(el.id, saida)
     }
 
@@ -256,11 +266,20 @@ class Cena(val disp: Long) {
         versaoCamadas++
     }
 
-    /** Um Meta da [camada] mudou: tudo o que é dela pode ter mudado de visibilidade, ordem ou opacidade. */
-    private fun camadaMudou(camada: String, saida: MutableList<Alteracao>) {
+    /**
+     * Um Meta da [camada] mudou. Só ocultar e apagar mudam quem está na tela (e então cada
+     * elemento dela é reindexado); ordem e opacidade só mudam a composição ([versaoAparencia]);
+     * nome e trava não mudam o desenho.
+     */
+    private fun camadaMudou(camada: String, prop: String, saida: MutableList<Alteracao>) {
         camadasMontadas.remove(camada)
         listaCamadas = null
         versaoCamadas++
+        when (prop) {
+            Camadas.OCULTA, Camadas.APAGADA -> versaoAparencia++
+            Camadas.ORDEM, Camadas.OPACIDADE -> { versaoAparencia++; return }
+            else -> return
+        }
         for (id in membros[camada].orEmpty()) {
             val el = elementos[id] ?: continue
             if (camadaDe(id) != camada) continue

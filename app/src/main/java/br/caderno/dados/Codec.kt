@@ -11,7 +11,6 @@ import br.caderno.modelo.Props
 import br.caderno.modelo.Registro
 import br.caderno.modelo.TipoPincel
 import br.caderno.modelo.Versao
-import java.io.ByteArrayOutputStream
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -255,9 +254,17 @@ object Codec {
 class FormatoInvalido(msg: String) : Exception(msg)
 
 internal class Saida {
-    private val buf = ByteArrayOutputStream(256)
-    fun bytes(): ByteArray = buf.toByteArray()
-    fun u8(v: Int) = buf.write(v and 0xFF)
+    // Vetor próprio: o ByteArrayOutputStream sincroniza a cada byte escrito.
+    private var buf = ByteArray(256)
+    private var n = 0
+    fun bytes(): ByteArray = buf.copyOf(n)
+    private fun garantir(extra: Int) {
+        if (n + extra > buf.size) buf = buf.copyOf(maxOf(buf.size * 2, n + extra))
+    }
+    fun u8(v: Int) {
+        garantir(1)
+        buf[n++] = v.toByte()
+    }
     fun u16(v: Int) { u8(v ushr 8); u8(v) }
     fun i32(v: Int) { u8(v ushr 24); u8(v ushr 16); u8(v ushr 8); u8(v) }
     fun i64(v: Long) { i32((v ushr 32).toInt()); i32(v.toInt()) }
@@ -273,7 +280,10 @@ internal class Saida {
     fun zz(v: Long) = var64((v shl 1) xor (v shr 63))
     fun texto(t: String) {
         val b = t.toByteArray(Charsets.UTF_8)
-        var64(b.size.toLong()); buf.write(b)
+        var64(b.size.toLong())
+        garantir(b.size)
+        b.copyInto(buf, n)
+        n += b.size
     }
 }
 

@@ -119,7 +119,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var areaCanvas: FrameLayout
     private lateinit var estadoCamadas: EstadoCamadas
     private val miniaturas = HashMap<String, ImageBitmap>()
+    /** Todas as miniaturas precisam ser refeitas (vista mudou, camadas mudaram, painel abriu). */
     private var miniaturasSujas = true
+    /** Camadas cujo desenho mudou desde as últimas miniaturas. */
+    private val camadasSujas = HashSet<String>()
+    /** Miniaturas pedidas e ainda não chegadas (não pede de novo enquanto isso). */
+    private var miniaturasPendentes = 0
+    /** De que caderno são as miniaturas guardadas (o id "base" se repete entre cadernos). */
+    private var cadernoDasMiniaturas = ""
     private var viewportDasMiniaturas: FloatArray? = null
     private var ultimaVista: FloatArray? = null
     private var ultimoAvisoMs = 0L
@@ -235,7 +242,7 @@ class MainActivity : ComponentActivity() {
         }
         estadoCamadas = EstadoCamadas(prefs.getBoolean("camadas_recolhido", false))
         canvas.aoMudarCamadas = { atualizarCamadas() }
-        canvas.aoMudarConteudo = { miniaturasSujas = true }
+        canvas.aoMudarConteudo = { camadasSujas += it }
         canvas.aoAvisar = { texto ->
             val agora = android.os.SystemClock.uptimeMillis()
             if (agora - ultimoAvisoMs > 1500L) {
@@ -1206,31 +1213,45 @@ class MainActivity : ComponentActivity() {
     /** Relê as camadas do canvas para o painel e guarda a ativa do caderno. */
     private fun atualizarCamadas() {
         val lista = canvas.camadas
+        if (cadernoDasMiniaturas != idCaderno) miniaturas.clear()
         miniaturas.keys.retainAll(lista.map { it.id }.toSet())
         estadoCamadas.lista = lista.map { InfoCamada(it.id, it.nome, it.oculta, it.travada, it.opacidade, miniaturas[it.id]) }
         estadoCamadas.ativa = canvas.camadaAtiva
         if (idCaderno.isNotEmpty() && lista.isNotEmpty()) prefs().edit().putString("camada_$idCaderno", canvas.camadaAtiva).apply()
-        miniaturasSujas = true
     }
 
     private fun atualizarMiniaturasSePreciso() {
         if (estado.modoFoco || canvas.width == 0) return
+        // Recolhido, o painel não mostra miniaturas: refaz tudo quando abrir.
+        if (estadoCamadas.recolhido) { miniaturasSujas = true; return }
+        if (miniaturasPendentes > 0) return
         val vp = canvas.estadoViewport()
         // Só refaz com a vista parada (igual à da última olhada), para não pesar durante o pan.
         val parada = vp.contentEquals(ultimaVista)
         ultimaVista = vp
         if (!parada) return
-        if (!miniaturasSujas && vp.contentEquals(viewportDasMiniaturas)) return
+        val todas = miniaturasSujas || !vp.contentEquals(viewportDasMiniaturas) || cadernoDasMiniaturas != idCaderno
+        val alvo = canvas.camadas.filter { todas || it.id in camadasSujas || it.id !in miniaturas }
         miniaturasSujas = false
+        camadasSujas.clear()
         viewportDasMiniaturas = vp
+        cadernoDasMiniaturas = idCaderno
+        if (alvo.isEmpty()) return
         val dens = resources.displayMetrics.density
         val l = (58 * dens).toInt()
         val a = (42 * dens).toInt()
-        for (c in canvas.camadas) {
-            val bmp = canvas.miniaturaCamada(c.id, l, a) ?: continue
-            miniaturas[c.id] = bmp.asImageBitmap()
+        val caderno = idCaderno
+        miniaturasPendentes = alvo.size
+        for (c in alvo) {
+            canvas.pedirMiniaturaCamada(c.id, l, a) { bmp ->
+                miniaturasPendentes--
+                if (caderno != idCaderno) return@pedirMiniaturaCamada
+                if (bmp != null) miniaturas[c.id] = bmp.asImageBitmap()
+                if (miniaturasPendentes == 0) {
+                    estadoCamadas.lista = estadoCamadas.lista.map { it.copy(miniatura = miniaturas[it.id]) }
+                }
+            }
         }
-        estadoCamadas.lista = estadoCamadas.lista.map { it.copy(miniatura = miniaturas[it.id]) }
     }
 
     private fun sincronizarTema() {

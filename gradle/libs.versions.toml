@@ -8,6 +8,7 @@ ink = "1.0.0"
 motionPrediction = "1.0.1"
 junit = "4.13.2"
 json = "20250517"
+profileinstaller = "1.4.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -21,6 +22,7 @@ ink-geometry = { module = "androidx.ink:ink-geometry", version.ref = "ink" }
 ink-rendering = { module = "androidx.ink:ink-rendering", version.ref = "ink" }
 ink-strokes = { module = "androidx.ink:ink-strokes", version.ref = "ink" }
 input-motionprediction = { module = "androidx.input:input-motionprediction", version.ref = "motionPrediction" }
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 junit = { module = "junit:junit", version.ref = "junit" }
 json = { module = "org.json:json", version.ref = "json" }
 

@@ -5,6 +5,7 @@ import br.caderno.modelo.Cena
 import br.caderno.modelo.Editor
 import br.caderno.modelo.Registro
 import br.caderno.modelo.Traco
+import android.os.Trace
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -56,12 +57,32 @@ class SessaoCaderno(
         }
     }
 
+    /** Registros esperando a próxima gravação (protegido por [pendentes] mesmo). */
+    private val pendentes = ArrayList<Registro>()
+    private var gravacaoAgendada = false
+
+    /**
+     * Junta o que chegar enquanto a gravação anterior está no disco e grava tudo de uma vez,
+     * com um fsync só (a borracha gera dezenas de edições por segundo). A ordem se mantém.
+     */
     private fun gravar(registros: List<Registro>) {
+        synchronized(pendentes) {
+            pendentes += registros
+            if (gravacaoAgendada) return
+            gravacaoAgendada = true
+        }
         gravador.execute {
+            val lote = synchronized(pendentes) {
+                gravacaoAgendada = false
+                ArrayList(pendentes).also { pendentes.clear() }
+            }
             try {
-                repo.anexar(registros)
+                Trace.beginSection("caderno:gravar ${lote.size}")
+                repo.anexar(lote)
             } catch (t: Throwable) {
                 erroGravacao = t
+            } finally {
+                Trace.endSection()
             }
         }
     }

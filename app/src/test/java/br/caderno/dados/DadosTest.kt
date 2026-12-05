@@ -53,6 +53,16 @@ class DadosTest {
     }
 
     @Test
+    fun registrosGrandesIdaEVolta() {
+        // Passa do buffer inicial do codificador várias vezes (texto longo e traço com muitos pontos).
+        val texto = "ç".repeat(5000) + "fim"
+        val meta = Registro.Meta("nota", texto, Versao(9, A))
+        assertEquals(meta, Codec.decodificar(Codec.codificar(meta)))
+        val cria = Registro.Cria(IdElemento(A, 9), Versao(10, A), 1, estilo, Codec.quantizar(entradas(4000)), Props(cor = 1))
+        assertEquals(cria, Codec.decodificar(Codec.codificar(cria)))
+    }
+
+    @Test
     fun todosOsPinceisIdaEVolta() {
         for (t in TipoPincel.entries) {
             val r = Registro.Cria(IdElemento(A, 2), Versao(1, A), 0, estilo.copy(tipo = t), Codec.quantizar(entradas()), Props(cor = 7))
