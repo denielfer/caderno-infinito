@@ -38,6 +38,7 @@ import br.caderno.dados.Anexos
 import br.caderno.dados.BuscadorPrevia
 import br.caderno.dados.MiniaturasDestino
 import br.caderno.tela.Fotografo
+import br.caderno.tela.VivoNoCartao
 import br.caderno.sinc.ControleSinc
 import br.caderno.dados.Importador
 import br.caderno.dados.ModoJogo
@@ -141,6 +142,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var painelCamadas: ComposeView
     /** O canvas e, à direita dele, o painel de camadas. */
     private lateinit var areaCanvas: FrameLayout
+
+    /** O player (ou a página) de um link da web no modo vivo, por cima do cartão. */
+    private lateinit var vivo: VivoNoCartao
     private lateinit var estadoCamadas: EstadoCamadas
     private val miniaturas = HashMap<String, ImageBitmap>()
     /** Todas as miniaturas precisam ser refeitas (vista mudou, camadas mudaram, painel abriu). */
@@ -291,7 +295,7 @@ class MainActivity : ComponentActivity() {
             val cena = canvas.sessaoAtual?.editor?.cena
             val c = CartaoLink.de(link.destino, arvore) { cena?.meta(it) }
             val d = Destino.ler(link.destino) as? Destino.Caderno
-            val exibicao = ExibicaoLink.ler(cena?.meta(ExibicaoLink.chave(link.id))) ?: estado.exibicaoLinks
+            val exibicao = exibicaoDe(link)
             val miniatura = if (c.valido && d != null && miniaturasDestino.existe(d)) miniaturasDestino.chave(d) else c.miniatura
             c.copy(miniatura = miniatura, exibicao = exibicao)
         }
@@ -553,9 +557,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        vivo = VivoNoCartao(
+            contexto = this,
+            area = areaCanvas,
+            telaCheia = raiz,
+            caixa = { canvas.caixaDoLink(it) },
+            escala = { canvas.escalaTela },
+            abrirFora = { abrirNoNavegador(it) },
+        )
+        vivo.aoMudar = { voltarFechaVivo.isEnabled = vivo.ativo != null }
+        // O player acompanha o caderno quadro a quadro (arrastar, zoom, mover o cartão).
+        canvas.viewTreeObserver.addOnPreDrawListener { vivo.atualizar(); true }
+
         // O que é adicionado depois tem prioridade: a gaveta fecha antes de o Voltar seguir o histórico.
         onBackPressedDispatcher.addCallback(this, voltarDosLinks)
         onBackPressedDispatcher.addCallback(this, voltarFechaGaveta)
+        onBackPressedDispatcher.addCallback(this, voltarFechaVivo)
 
         disp = prefs.getLong("disp", 0L)
         if (disp == 0L) {
@@ -585,6 +602,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun abrirCaderno(id: String, lugar: Destino.Lugar? = null, vista: FloatArray? = null, depois: (() -> Unit)? = null) {
         val inicioNs = System.nanoTime()
+        if (::vivo.isInitialized) vivo.fechar()
         sessao?.let { antigo ->
             salvarViewport()
             fotografarSaida()
@@ -899,6 +917,26 @@ class MainActivity : ComponentActivity() {
         prefs().edit().putStringSet("pastas_abertas", estadoGaveta.pastasAbertas).apply()
     }
 
+    /** Voltar com o player vivo aberto: sai da tela cheia, ou fecha o player. */
+    private val voltarFechaVivo = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (!vivo.voltar()) vivo.fechar()
+        }
+    }
+
+    /** Como o cartão de [link] mostra o destino: o dele, ou o padrão dos Ajustes. */
+    private fun exibicaoDe(link: Link): ExibicaoLink =
+        ExibicaoLink.ler(canvas.sessaoAtual?.editor?.cena?.meta(ExibicaoLink.chave(link.id))) ?: estado.exibicaoLinks
+
+    private fun abrirNoNavegador(url: String) {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+        try {
+            startActivity(i)
+        } catch (_: ActivityNotFoundException) {
+            avisar("Nenhum app abre esse endereço")
+        }
+    }
+
     private val voltarDosLinks = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (escolha != null) {
@@ -1032,12 +1070,7 @@ class MainActivity : ComponentActivity() {
                 mostrarGaveta(mostrarCadernoAtual = false)
             }
             is Destino.Web -> {
-                val i = Intent(Intent.ACTION_VIEW, Uri.parse(d.url)).addCategory(Intent.CATEGORY_BROWSABLE)
-                try {
-                    startActivity(i)
-                } catch (_: ActivityNotFoundException) {
-                    avisar("Nenhum app abre esse endereço")
-                }
+                if (exibicaoDe(link) == ExibicaoLink.VIVO) vivo.abrir(link.id, d.url) else abrirNoNavegador(d.url)
             }
             null -> avisar("Esse link foi feito numa versão mais nova do app")
         }
@@ -1620,12 +1653,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         modoJogo.ativar()
+        if (::vivo.isInitialized) vivo.retomar()
         if (estadoGaveta.carregada) sinc?.sincronizarAgora()
     }
 
     override fun onPause() {
         super.onPause()
         modoJogo.restaurar()
+        if (::vivo.isInitialized) vivo.pausar()
         salvarViewport()
         fotografarSaida()
         sinc?.sincronizarAgora()
@@ -1633,6 +1668,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::vivo.isInitialized) vivo.fechar()
         canvas.camada.fechar()
         sessao?.fechar()
         sessaoArvore?.fechar()
