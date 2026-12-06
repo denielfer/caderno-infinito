@@ -107,6 +107,12 @@ class CacheImagens(
     }
 
     /**
+     * O bitmap base já carregado de [im] (ou null), para desenhar fora da thread principal: o
+     * cache só solta a referência, nunca recicla o bitmap, então quem o guardou pode usá-lo.
+     */
+    fun baseDe(im: Imagem): Bitmap? = estados[im.id]?.takeIf { it.im.fonte == im.fonte }?.base
+
+    /**
      * Chamado a cada quadro para as imagens perto da tela: pede a base e, se não estiver
      * [navegando], o detalhe para a área visível [visivelMundo] na escala da tela [escala]
      * (pixels por unidade do mundo).
@@ -148,6 +154,9 @@ class CacheImagens(
         e.pedindoDetalhe = novo
         fila.execute { carregarDetalhe(e, novo) }
     }
+
+    /** Quantas imagens perto da tela ainda esperam a primeira versão (diagnóstico). */
+    fun esperando(): Int = estados.values.count { it.pedindoBase }
 
     /** Solta o que não foi usado há mais tempo até caber em [ORCAMENTO_BYTES]. [visiveis]: não soltar. */
     fun aparar(visiveis: Set<IdElemento>) {

@@ -149,6 +149,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - Gaveta da árvore em Compose (`GavetaArvore`) e datas (`Datas`).
   - `PainelCamadas`: o painel de camadas, cartão flutuante em Compose por cima do canvas (separa caneta e dedo nos gestos).
   - `HistoricoVisitas` (testado na JVM): para onde o Voltar leva depois de seguir links. `FaixaEscolherLugar`: a faixa do Ligar aqui. `DialogosLink`: os diálogos do Inserir → Link…. `DialogoPagina`: o "Ir para a página" do visualizador.
+- Desenho dos cadernos (`tela/CamadaTracos`): blocos de 1024 unidades com uma lista de desenho (RenderNode) por camada, e a opacidade da camada é o alfa do nó. Depois de um zoom grande os blocos são regravados aos poucos (orçamento de 4 ms por quadro, do centro para fora). Com o zoom abaixo de ~0,5 px por unidade, os blocos viram imagens desenhadas em segundo plano com o traço simplificado (`modelo/Esboco`, `tela/DesenhoEsboco`); as miniaturas das camadas usam o mesmo esboço. Marcas `caderno:*` no Perfetto/systrace mostram gravação de blocos, esboços, miniaturas e gravações em disco.
 - O canvas é uma View comum direto na janela, sem `AndroidView` do Compose, para a caneta chegar sem atraso. O traço em andamento é desenhado em front-buffer pelo `InProgressStrokesView`.
 
 ## Compilar e testar
@@ -158,3 +159,14 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
 ```
 
 O APK sai em `app/build/outputs/apk/debug/app-debug.apk`.
+
+Para usar no tablet, instale a **release** (R8 + perfil de base, assinada com a mesma chave de debug, então instala por cima sem perder os cadernos). A build debug roda interpretada e é bem mais lenta, só serve para depurar:
+
+```powershell
+.\gradlew.bat assembleRelease
+adb install -r app\build\outputs\apk\release\app-release.apk
+eleasepp-release.apk
+adb shell cmd package compile -m speed -f br.caderno
+```
+
+O último comando compila tudo já (sem ele, o perfil de base é aplicado pelo sistema quando o tablet fica ocioso). Com a release, `adb shell run-as br.caderno` não funciona mais.

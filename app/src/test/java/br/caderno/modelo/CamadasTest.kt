@@ -204,4 +204,39 @@ class CamadasTest {
         assertEquals(81, ordens.size)
         assertTrue(ordens.zipWithNext().all { (a, b) -> b > a })
     }
+
+    @Test
+    fun opacidadeEOrdemNaoReindexamNinguem() {
+        val alteracoes = ArrayList<Alteracao>()
+        val ed = Editor(Cena(Aux.DISP_A), gravar = {}, aoMudar = { alteracoes += it })
+        repeat(50) { ed.adicionar(Aux.CANETA, Aux.linha(0f, 10f, y = it * 5f)) }
+        val c = ed.criarCamada()
+        ed.adicionar(Aux.CANETA, Aux.linha(0f, 10f))
+        alteracoes.clear()
+        val aparencia = ed.cena.versaoAparencia
+        ed.definirOpacidade(Camadas.BASE, 0.4f)
+        ed.reordenarCamada(c, 0)
+        ed.renomearCamada(Camadas.BASE, "Fundo")
+        ed.definirTravada(Camadas.BASE, true)
+        assertTrue("só a composição muda: nenhuma alteração de elemento", alteracoes.isEmpty())
+        assertTrue(ed.cena.versaoAparencia > aparencia)
+        assertEquals(0.4f, ed.cena.camada(Camadas.BASE)!!.opacidade, 1e-6f)
+        assertEquals(c, ed.cena.camadas.first().id)
+        // Ocultar continua tirando da tela cada elemento.
+        ed.definirOculta(Camadas.BASE, true)
+        assertEquals(50, alteracoes.count { it.depois == null })
+    }
+
+    @Test
+    fun moverDeCamadaDizDeOndeSaiu() {
+        val alteracoes = ArrayList<Alteracao>()
+        val ed = Editor(Cena(Aux.DISP_A), gravar = {}, aoMudar = { alteracoes += it })
+        val id = ed.adicionar(Aux.CANETA, Aux.linha(0f, 10f))
+        val c = ed.criarCamada()
+        alteracoes.clear()
+        ed.moverParaCamada(listOf(id), c)
+        val a = alteracoes.single { it.id == id && it.camadaAntes != null }
+        assertEquals(Camadas.BASE, a.camadaAntes)
+        assertEquals(c, ed.cena.camadaDe(id))
+    }
 }
