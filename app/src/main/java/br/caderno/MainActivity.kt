@@ -33,6 +33,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import android.provider.Settings
+import br.caderno.dados.Diagnostico
 import br.caderno.dados.Anexos
 import br.caderno.sinc.ControleSinc
 import br.caderno.dados.Importador
@@ -45,6 +46,8 @@ import br.caderno.modelo.Arvore
 import br.caderno.modelo.CartaoLink
 import br.caderno.modelo.Destino
 import br.caderno.modelo.Link
+import br.caderno.modelo.NivelDetalhe
+import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Cena
 import br.caderno.modelo.EdicaoArvore
 import br.caderno.modelo.FonteImagem
@@ -83,6 +86,7 @@ import br.caderno.ui.Fundo
 import br.caderno.ui.HistoricoVisitas
 import br.caderno.ui.GavetaArvore
 import br.caderno.ui.IndicadorFerramenta
+import br.caderno.ui.IndicadorAbrindo
 import br.caderno.ui.IndicadorZoom
 import br.caderno.ui.LayoutBarra
 import br.caderno.ui.PapelFundo
@@ -133,6 +137,7 @@ class MainActivity : ComponentActivity() {
     private val estadoGaveta = EstadoGaveta()
     private var escolhendoLugar by mutableStateOf(false)
     private var sessao: SessaoCaderno? = null
+    private var tintaAtual: CacheTinta? = null
     private var sessaoArvore: SessaoArvore? = null
     private var idCaderno = ""
 
@@ -329,7 +334,10 @@ class MainActivity : ComponentActivity() {
         hudZoom = ComposeView(this).apply {
             setContent {
                 CadernoTema(estado.estiloVisual, estado.modoTema) {
-                    IndicadorZoom(estado) { acoes.centralizar() }
+                    androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
+                        IndicadorAbrindo(estado)
+                        IndicadorZoom(estado) { acoes.centralizar() }
+                    }
                     estado.pdfPendente?.let { pdf ->
                         DialogoImportarPdf(
                             titulo = pdf.titulo,
@@ -476,6 +484,7 @@ class MainActivity : ComponentActivity() {
         }
         estadoGaveta.pastasAbertas = prefs.getStringSet("pastas_abertas", emptySet())!!.toSet()
         if (savedInstanceState == null && ehCompartilhamento(intent)) compartilhadoPendente = intent
+        Diagnostico.arquivo = getExternalFilesDir(null)?.let { java.io.File(it, "diagnostico.txt") }
         val atual = prefs.getString("caderno_atual", null) ?: UUID.randomUUID().toString()
         abrirCaderno(atual)
         carregarArvore()
@@ -491,6 +500,7 @@ class MainActivity : ComponentActivity() {
      * [depois] roda quando ele terminar de abrir.
      */
     private fun abrirCaderno(id: String, lugar: Destino.Lugar? = null, vista: FloatArray? = null, depois: (() -> Unit)? = null) {
+        val inicioNs = System.nanoTime()
         sessao?.let { antigo ->
             salvarViewport()
             canvas.desconectar()
@@ -500,14 +510,21 @@ class MainActivity : ComponentActivity() {
         estadoGaveta.cadernoAtual = id
         atualizarNomeCadernoAtual()
         prefs().edit().putString("caderno_atual", id).apply()
+        tintaAtual?.parar()
         val tinta = CacheTinta()
+        tintaAtual = tinta
+        val vpSalvo = prefs().getString("vp_$id", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.toFloatArray()
         val s = SessaoCaderno(File(pastaCadernos, id), id, disp) { principal.post(it) }
         sessao = s
+        estado.abrindoCaderno = true
         s.abrir(
             aoMudar = { canvas.aoMudarCena(it) },
+            areaInicial = areaInicial(lugar, vista ?: vpSalvo),
             preparar = { tinta.preparar(it) },
             pronto = { sess, erro ->
                 if (sess !== sessao) return@abrir // trocou de caderno no meio do carregamento
+                estado.abrindoCaderno = false
+                Diagnostico.registrar("abrir: pronto ${(System.nanoTime() - inicioNs) / 1_000_000} ms depois do pedido")
                 if (erro != null) {
                     Toast.makeText(this, "Não consegui abrir o caderno: ${erro.message}", Toast.LENGTH_LONG).show()
                     return@abrir
@@ -516,17 +533,44 @@ class MainActivity : ComponentActivity() {
                 val camadaSalva = prefs().getString("camada_$id", null)
                 canvas.conectar(sess, tinta)
                 camadaSalva?.let { canvas.escolherCamada(it) }
-                val vp = prefs().getString("vp_$id", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
                 when {
                     lugar != null -> canvas.irPara(lugar, animar = false)
                     vista != null -> canvas.restaurarViewport(vista)
-                    vp != null -> canvas.restaurarViewport(vp.toFloatArray())
+                    vpSalvo != null -> canvas.restaurarViewport(vpSalvo)
                     else -> canvas.centralizar(animar = false)
                 }
+                // O que ficou fora da tela: em segundo plano, do mais perto para o mais longe.
+                tinta.prepararEmFundo(sess.tracosParaDepois)
                 depois?.invoke()
                 compartilhadoPendente?.let { compartilhadoPendente = null; receberCompartilhado(it) }
             },
         )
+    }
+
+    /**
+     * O pedaço do mundo que vai aparecer ao abrir (mesma conta de [CanvasCaderno.irPara] e
+     * [CanvasCaderno.restaurarViewport]), com folga, para preparar as malhas dele antes de
+     * mostrar. Null no zoom afastado: lá a tela desenha imagens e não usa malhas.
+     */
+    private fun areaInicial(lugar: Destino.Lugar?, vista: FloatArray?): Retangulo? {
+        val dens = resources.displayMetrics.density
+        val l = (if (canvas.width > 0) canvas.width else resources.displayMetrics.widthPixels).toFloat()
+        val a = (if (canvas.height > 0) canvas.height else resources.displayMetrics.heightPixels).toFloat()
+        val min = Viewport.ESCALA_MIN * dens; val max = Viewport.ESCALA_MAX * dens
+        val escala: Float; val dx: Float; val dy: Float
+        when {
+            lugar != null -> {
+                escala = (lugar.escala * dens).coerceIn(min, max)
+                dx = l / 2f - lugar.x * escala; dy = a / 2f - lugar.y * escala
+            }
+            vista != null && vista.size == 3 && vista.all { it.isFinite() } && vista[0] > 0f -> {
+                escala = (vista[0] * dens).coerceIn(min, max); dx = vista[1]; dy = vista[2]
+            }
+            else -> { escala = dens; dx = 0f; dy = 0f }
+        }
+        if (NivelDetalhe.usarImagens(escala, false)) return null
+        val r = Retangulo(-dx / escala, -dy / escala, (l - dx) / escala, (a - dy) / escala)
+        return r.expandir(maxOf(r.largura, r.altura) * 0.15f)
     }
 
     private fun salvarViewport() {

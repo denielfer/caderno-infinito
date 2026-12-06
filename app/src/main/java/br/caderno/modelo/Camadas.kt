@@ -68,10 +68,11 @@ object Camadas {
      * propriedade). Null se ela não existe: foi apagada ou nunca foi criada (sem nome) e
      * ninguém está nela ([temMembros]).
      */
-    fun montar(id: String, temMembros: Boolean, valor: (String) -> String?): Camada? {
+    fun montar(id: String, temMembros: () -> Boolean, valor: (String) -> String?): Camada? {
         if (valor(APAGADA) == "1") return null
         val nome = valor(NOME)
-        if (nome == null && id != BASE && !temMembros) return null
+        // [temMembros] varre a camada: só quando decide (sem nome e não é a base).
+        if (nome == null && id != BASE && !temMembros()) return null
         return Camada(
             id = id,
             nome = nome?.takeIf { it.isNotBlank() } ?: if (id == BASE) NOME_BASE else "Camada",

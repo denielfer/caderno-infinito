@@ -64,10 +64,15 @@ object Tinta {
 
 /**
  * Traços do Ink já montados (a malha custa caro), por elemento. Recolorir reaproveita a malha.
- * Só usado na thread principal, exceto [preparar] no carregamento (antes de a tela ver o cache).
+ * Usado na thread principal; [preparar] roda no carregamento e [prepararEmFundo] na thread
+ * própria dele, por isso o mapa é concorrente (o fundo só acrescenta, nunca troca).
  */
 class CacheTinta {
-    private val strokes = HashMap<IdElemento, Stroke>()
+    private val strokes = java.util.concurrent.ConcurrentHashMap<IdElemento, Stroke>()
+    /** Apagados na tela: o fundo não os traz de volta. */
+    private val removidos: MutableSet<IdElemento> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    @Volatile private var parado = false
+    private var fundo: java.util.concurrent.ExecutorService? = null
 
     operator fun get(t: Traco): Stroke? {
         val atual = strokes[t.id]
@@ -84,9 +89,39 @@ class CacheTinta {
 
     fun colocar(id: IdElemento, s: Stroke) { strokes[id] = s }
 
-    fun remover(id: IdElemento) { strokes.remove(id) }
+    fun remover(id: IdElemento) {
+        removidos += id
+        strokes.remove(id)
+    }
 
     fun preparar(t: Traco) { get(t) }
+
+    /**
+     * Monta, numa thread de baixa prioridade e na ordem dada, as malhas que o carregamento
+     * deixou para depois (fora da tela), para que navegar até elas não trave a tela.
+     */
+    fun prepararEmFundo(tracos: List<Traco>) {
+        if (tracos.isEmpty() || parado) return
+        val ex = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "malhas").apply { priority = Thread.MIN_PRIORITY }
+        }
+        fundo = ex
+        ex.execute {
+            for (t in tracos) {
+                if (parado) break
+                if (strokes.containsKey(t.id) || t.id in removidos) continue
+                val s = try { Tinta.stroke(t) } catch (_: IllegalArgumentException) { continue }
+                strokes.putIfAbsent(t.id, s)
+            }
+        }
+        ex.shutdown()
+    }
+
+    /** Outro caderno abriu: o fundo para no próximo traço. */
+    fun parar() {
+        parado = true
+        fundo?.shutdownNow()
+    }
 
     fun limpar() = strokes.clear()
 }
