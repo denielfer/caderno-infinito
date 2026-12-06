@@ -52,6 +52,7 @@ import br.caderno.modelo.NovaImagem
 import br.caderno.modelo.Destino
 import br.caderno.modelo.Dono
 import br.caderno.modelo.Link
+import br.caderno.modelo.ExibicaoLink
 import br.caderno.modelo.Visor
 import br.caderno.modelo.ZonaVisor
 import br.caderno.modelo.Posicionamento
@@ -119,6 +120,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** O botão "Camada" do menu da seleção foi tocado: escolher para onde levar a seleção. */
     var aoEscolherCamadaDaSelecao: () -> Unit = {}
+
+    /** "Exibir" no menu da seleção: escolher como os links selecionados (ids) mostram o destino. */
+    var aoEscolherExibicaoDaSelecao: (List<IdElemento>) -> Unit = {}
 
     // --- Gesto em andamento ---
     private enum class Acao { NENHUMA, TRACO, BORRACHA, LACO, ALCA, ENGOLIR }
@@ -406,6 +410,12 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** O caderno aberto agora (para quem importa em segundo plano conferir que ainda é o mesmo). */
     val sessaoAtual: SessaoCaderno? get() = sessao
+
+    /** Troca como os links [ids] mostram o destino (null: o padrão dos Ajustes), num passo de desfazer. */
+    fun definirExibicao(ids: List<IdElemento>, modo: ExibicaoLink?) {
+        editor?.definirExibicao(ids, modo)
+        sobreposicao.invalidate()
+    }
 
     /** Toque rápido do dedo num link (sem seleção aberta). */
     var aoAbrirLink: (Link) -> Unit = {}
@@ -737,6 +747,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 return true
             }
             BotaoSelecao.CAMADA -> { aoEscolherCamadaDaSelecao(); return true }
+            BotaoSelecao.EXIBIR -> {
+                val c = editor?.cena
+                aoEscolherExibicaoDaSelecao(sel.ids.filter { c?.elemento(it) is Link })
+                return true
+            }
             null -> Unit
         }
         val tol = 22f * densidade / viewport.escala
@@ -1327,7 +1342,14 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ desenho por cima
 
-    private enum class BotaoSelecao(val rotulo: String) { APAGAR("Apagar"), DUPLICAR("Duplicar"), COR("Cor"), CAMADA("Camada") }
+    private enum class BotaoSelecao(val rotulo: String) { APAGAR("Apagar"), DUPLICAR("Duplicar"), COR("Cor"), CAMADA("Camada"), EXIBIR("Exibir") }
+
+    /** Os botões do menu da seleção: "Exibir" só quando há link selecionado. */
+    private fun botoesMenu(): List<BotaoSelecao> {
+        val c = editor?.cena
+        val temLink = selecao?.ids?.any { c?.elemento(it) is Link } == true
+        return BotaoSelecao.entries.filter { it != BotaoSelecao.EXIBIR || temLink }
+    }
 
     /** Cursor da borracha, laço sendo desenhado, seleção com alças e menu. */
     private inner class Sobreposicao(context: Context) : View(context) {
@@ -1628,7 +1650,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val larguraBotao = 96f * densidade
             val altura = 44f * densidade
             val margem = 16f * densidade
-            val total = larguraBotao * BotaoSelecao.entries.size
+            val lista = botoesMenu()
+            botoes.clear()
+            val total = larguraBotao * lista.size
             var y0 = base + margem
             if (y0 + altura > height) y0 = topo - margem - altura
             y0 = y0.coerceIn(0f, max(0f, height - altura))
@@ -1645,7 +1669,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             canvas.drawRoundRect(fundo, raioPilula, raioPilula, fundoMenuSombra)
             canvas.drawRoundRect(fundo, raioPilula, raioPilula, bordaMenu)
 
-            for (j in 1 until BotaoSelecao.entries.size) {
+            for (j in 1 until lista.size) {
                 val xDiv = x0 + j * larguraBotao
                 canvas.drawLine(xDiv, y0 + 10f * densidade, xDiv, y0 + altura - 10f * densidade, divisorMenu)
             }
@@ -1653,7 +1677,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val tamIcone = 14f * densidade
             val espaco = 6f * densidade
             val fm = textoBotao.fontMetrics
-            for ((j, b) in BotaoSelecao.entries.withIndex()) {
+            for ((j, b) in lista.withIndex()) {
                 val r = RectF(x0 + j * larguraBotao, y0, x0 + (j + 1) * larguraBotao, y0 + altura)
                 botoes[b] = r
                 val corItem = if (b == BotaoSelecao.APAGAR) corPerigo else corTexto
@@ -1688,6 +1712,22 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                     rectAux.set(cx - lado / 2f + desl, cy - lado / 2f + desl, cx + lado / 2f + desl, cy + lado / 2f + desl)
                     canvas.drawRoundRect(rectAux, rc, rc, fundoMenuSemSombra)
                     canvas.drawRoundRect(rectAux, rc, rc, iconeBotao)
+                }
+                BotaoSelecao.EXIBIR -> {
+                    // Um cartão com uma paisagem (imagem) em cima e uma linha (dados) embaixo.
+                    iconeBotao.color = corItem
+                    val w = 7f * d
+                    val h = 6f * d
+                    rectAux.set(cx - w, cy - h, cx + w, cy + h)
+                    canvas.drawRoundRect(rectAux, 1.8f * d, 1.8f * d, iconeBotao)
+                    caminhoAux.reset()
+                    caminhoAux.moveTo(cx - w + 2f * d, cy + 0.5f * d)
+                    caminhoAux.lineTo(cx - 1.5f * d, cy - 3.5f * d)
+                    caminhoAux.lineTo(cx + 1f * d, cy - 1f * d)
+                    caminhoAux.lineTo(cx + 2.5f * d, cy - 2.5f * d)
+                    caminhoAux.lineTo(cx + w - 2f * d, cy + 0.5f * d)
+                    canvas.drawPath(caminhoAux, iconeBotao)
+                    canvas.drawLine(cx - w + 2.5f * d, cy + 3.3f * d, cx + 2f * d, cy + 3.3f * d, iconeBotao)
                 }
                 BotaoSelecao.CAMADA -> {
                     // Duas folhas em losango, uma sobre a outra.

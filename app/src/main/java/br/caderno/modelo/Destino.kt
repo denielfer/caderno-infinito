@@ -95,6 +95,8 @@ data class CartaoLink(
     val previa: PreviaWeb? = null,
     /** Chave da foto do destino de um link interno, para a caixa da esquerda; null = o ícone. */
     val miniatura: String? = null,
+    /** Como mostrar o destino quando há imagem: a imagem e os dados, só a imagem ou só os dados. */
+    val exibicao: ExibicaoLink = ExibicaoLink.AMBOS,
 ) {
     enum class Icone { CADERNO, LUGAR, PASTA, WEB, QUEBRADO }
 

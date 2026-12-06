@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import br.caderno.Sensibilidade
+import br.caderno.modelo.ExibicaoLink
+import br.caderno.modelo.IdElemento
 import br.caderno.modelo.TipoPincel
 import br.caderno.tela.AtalhoBotao
 import br.caderno.tela.AtalhosCaneta
@@ -176,7 +178,19 @@ class EstadoApp(private val prefs: SharedPreferences) {
     )
         private set
 
+    /** Como os cartões de link mostram o destino quando o cartão não tem escolha própria. */
+    var exibicaoLinks by mutableStateOf(ExibicaoLink.ler(prefs.getString("exibicao_links", null)) ?: ExibicaoLink.AMBOS)
+        private set
+
+    fun escolherExibicaoLinks(e: ExibicaoLink) {
+        exibicaoLinks = e
+        prefs.edit().putString("exibicao_links", e.codigo).apply()
+    }
+
     // --- Estado de execução (não persiste) ---
+
+    /** Escolhendo como os links selecionados mostram o destino (null = diálogo fechado). */
+    var escolhaExibicao by mutableStateOf<EscolhaExibicao?>(null)
     var podeDesfazer by mutableStateOf(false)
     var podeRefazer by mutableStateOf(false)
     var fundo by mutableStateOf(Fundo.LISO)

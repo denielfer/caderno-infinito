@@ -195,6 +195,10 @@ class Cena(val disp: Long) {
                         reindexarFilhos(v.id, saida)
                     }
                     PreviaWeb.hashDaChave(r.chave)?.let { h -> previaMudou(h, saida) }
+                    ExibicaoLink.idDaChave(r.chave)?.let { id ->
+                        // O cartão muda de desenho (só imagem, só dados...).
+                        if (elementos[id] is Link) indice.limites(id)?.let { saida += Alteracao(id, it, it) }
+                    }
                 }
             }
         }

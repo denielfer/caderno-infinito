@@ -11,6 +11,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import br.caderno.modelo.CartaoLink
+import br.caderno.modelo.ExibicaoLink
 import br.caderno.modelo.Link
 import br.caderno.modelo.PreviaWeb
 import kotlin.math.min
@@ -90,10 +91,18 @@ class DesenhoLink {
         face.set(rect)
 
         val previa = cartao.previa
-        val foto = (previa?.imagem ?: cartao.miniatura)?.let(miniatura)
+        val chaveFoto = previa?.imagem ?: cartao.miniatura
+        // Sem imagem não há o que escolher: o cartão mostra os dados.
+        val modo = if (chaveFoto == null) ExibicaoLink.DADOS else cartao.exibicao
+        if (modo == ExibicaoLink.IMAGEM) {
+            desenharSoImagem(canvas, cartao, miniatura(chaveFoto!!), raio)
+            canvas.drawRoundRect(face, raio, raio, borda)
+            return
+        }
+        val foto = if (modo == ExibicaoLink.DADOS) null else chaveFoto?.let(miniatura)
         val favicon = previa?.icone?.let(miniatura)
         if (previa != null && l / a < PROPORCAO_GRANDE) {
-            desenharGrande(canvas, cartao, previa, foto, favicon, raio)
+            desenharGrande(canvas, cartao, previa, foto, favicon, raio, comImagem = modo == ExibicaoLink.AMBOS && previa.imagem != null)
             canvas.drawRoundRect(face, raio, raio, borda)
             return
         }
@@ -156,15 +165,46 @@ class DesenhoLink {
     }
 
     /**
-     * Cartão grande, com a prévia da página: a imagem em cima (com a proporção do Open Graph,
-     * 1,91 : 1), depois o título (até 2 linhas), a descrição no espaço que sobrar e, no rodapé, o
-     * ícone e o nome do site. Tudo proporcional à largura do cartão ([face] já é a frente dele).
+     * Só a imagem: a da página ou a foto do destino cobrindo o cartão, com um selo no canto de
+     * baixo (a seta de "abre fora" num link da web, o tipo num link interno) para não parecer uma
+     * imagem comum. Enquanto ela carrega, o espaço tingido com o ícone.
      */
-    private fun desenharGrande(canvas: Canvas, cartao: CartaoLink, previa: PreviaWeb, foto: Bitmap?, favicon: Bitmap?, raio: Float) {
+    private fun desenharSoImagem(canvas: Canvas, cartao: CartaoLink, foto: Bitmap?, raio: Float) {
+        if (foto != null) {
+            desenharRecortada(canvas, foto, face, raio, raio)
+        } else {
+            canvas.drawRoundRect(face, raio, raio, badgeFundo)
+            val lado = min(face.width(), face.height()) * 0.3f
+            icone.strokeWidth = lado * 0.095f
+            desenharIcone(canvas, cartao.icone, face.centerX() - lado / 2f, face.centerY() - lado / 2f, lado)
+        }
+        val r = min(face.width(), face.height()) * 0.09f
+        val sx = face.left + r * 1.5f
+        val sy = face.bottom - r * 1.5f
+        canvas.drawCircle(sx, sy, r, fundo)
+        canvas.drawCircle(sx, sy, r, borda)
+        if (cartao.icone == CartaoLink.Icone.WEB) {
+            seta.strokeWidth = r * 0.16f
+            desenharSeta(canvas, sx, sy, r * 0.5f, externa = true)
+        } else {
+            val lado = r * 1.25f
+            icone.strokeWidth = lado * 0.1f
+            desenharIcone(canvas, cartao.icone, sx - lado / 2f, sy - lado / 2f, lado)
+        }
+    }
+
+    /**
+     * Cartão grande, com a prévia da página: a imagem em cima (com a proporção do Open Graph,
+     * 1,91 : 1), se [comImagem], depois o título, a descrição no espaço que sobrar e, no rodapé,
+     * o ícone e o nome do site. Tudo proporcional à largura do cartão ([face] já é a frente dele).
+     */
+    private fun desenharGrande(
+        canvas: Canvas, cartao: CartaoLink, previa: PreviaWeb, foto: Bitmap?, favicon: Bitmap?, raio: Float, comImagem: Boolean,
+    ) {
         val u = face.width() / 320f
         val pad = 14f * u
         var y = face.top
-        if (previa.imagem != null) {
+        if (comImagem) {
             val hImg = min(face.width() / 1.91f, face.height() * 0.62f)
             rect.set(face.left, face.top, face.right, face.top + hImg)
             if (foto != null) {
@@ -214,14 +254,15 @@ class DesenhoLink {
         y += 11f * u
         val limite = yRodape - 2f * u
         titulo.textSize = 15.5f * u
-        val linhasTitulo = linhasQueCabem(titulo, limite - y).coerceAtMost(2)
+        // Sem a imagem sobra espaço: o título pode ir a 3 linhas e a descrição ocupa o resto.
+        val linhasTitulo = linhasQueCabem(titulo, limite - y).coerceAtMost(if (comImagem) 2 else 3)
         if (linhasTitulo <= 0) return
         val lt = layout(cartao.titulo, titulo, largTexto, linhasTitulo)
         canvas.save(); canvas.translate(face.left + pad, y); lt.draw(canvas); canvas.restore()
         y += lt.height + 4f * u
         if (previa.descricao.isBlank()) return
         subtitulo.textSize = 12.5f * u
-        val linhasDesc = linhasQueCabem(subtitulo, limite - y).coerceAtMost(4)
+        val linhasDesc = linhasQueCabem(subtitulo, limite - y).coerceAtMost(if (comImagem) 4 else 10)
         if (linhasDesc <= 0) return
         val ld = layout(previa.descricao, subtitulo, largTexto, linhasDesc)
         canvas.save(); canvas.translate(face.left + pad, y); ld.draw(canvas); canvas.restore()
