@@ -164,6 +164,9 @@ class Editor(
     fun apagarParcial(x: Float, y: Float, raio: Float, camada: String? = null): Int {
         val ids = cena.indice.consultar(Retangulo.centrado(x, y, raio))
         var mudaram = 0
+        // Tudo o que este ponto cortou vai num só lote (uma aplicação, uma gravação).
+        val passos = ArrayList<Passo>()
+        val registros = ArrayList<Registro>()
         for (id in ids.sorted()) {
             val t = cena.traco(id) ?: continue
             if (camada != null && cena.camadaDe(id) != camada) continue
@@ -173,8 +176,6 @@ class Editor(
             val dono = cena.dono(id)
             val camadaDoTraco = cena.camadaDe(id)
             mudaram++
-            val passos = ArrayList<Passo>()
-            val registros = ArrayList<Registro>()
             passos += Passo(id, t.props, t.props.copy(apagado = true))
             registros += Registro.Altera(id, cena.novaVersao(), t.props.copy(apagado = true))
             for (p in pedacos) {
@@ -184,9 +185,9 @@ class Editor(
                 if (camadaDoTraco != Camadas.BASE) registros += Registro.NaCamada(r.id, cena.novaVersao(), camadaDoTraco)
                 passos += Passo(r.id, r.props.copy(apagado = true), r.props)
             }
-            executar(registros)
-            registrar(passos)
         }
+        executar(registros)
+        registrar(passos)
         return mudaram
     }
 

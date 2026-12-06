@@ -117,6 +117,22 @@ data class Afim(
 }
 
 object Geo {
+    /**
+     * Os 4 cantos [k] (x, y alternados, em ordem pela borda) formam um retângulo alinhado aos
+     * eixos? Devolve ele (para recortar com clipRect em vez de um caminho), ou null.
+     */
+    fun retanguloAlinhado(k: FloatArray, tolerancia: Float = 1e-3f): Retangulo? {
+        if (k.size < 8) return null
+        fun igual(a: Float, b: Float) = kotlin.math.abs(a - b) <= tolerancia * maxOf(1f, kotlin.math.abs(a), kotlin.math.abs(b))
+        // Lados 0-1 e 2-3 horizontais e 1-2 e 3-0 verticais, ou o contrário.
+        val horizontalPrimeiro = igual(k[1], k[3]) && igual(k[5], k[7]) && igual(k[2], k[4]) && igual(k[6], k[0])
+        val verticalPrimeiro = igual(k[0], k[2]) && igual(k[4], k[6]) && igual(k[3], k[5]) && igual(k[7], k[1])
+        if (!horizontalPrimeiro && !verticalPrimeiro) return null
+        val xs = floatArrayOf(k[0], k[2], k[4], k[6])
+        val ys = floatArrayOf(k[1], k[3], k[5], k[7])
+        return Retangulo(xs.min(), ys.min(), xs.max(), ys.max())
+    }
+
     /** Distância do ponto (px, py) ao segmento (ax, ay)–(bx, by). */
     fun distanciaSegmento(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
         val vx = bx - ax
@@ -140,6 +156,71 @@ object Geo {
             j = i
         }
         return dentro
+    }
+
+    /**
+     * Tracejado ao longo da linha poligonal [p] (x, y alternados; [n] pontos; [fechado] liga o
+     * último ao primeiro), com traços de [traco] e vãos de [vao]; [fase] desloca o padrão (como
+     * no DashPathEffect). Só o que cai dentro de [limite] é gerado. Escreve cada traço em [saida]
+     * (x0, y0, x1, y1), até ela encher, e devolve quantos traços escreveu.
+     *
+     * Existe para não desenhar o contorno da seleção com DashPathEffect: na GPU, um caminho
+     * tracejado grande vira uma máscara rasterizada em software do tamanho dele, refeita (e
+     * guardada no cache) a cada passo da animação.
+     */
+    fun tracejar(
+        p: FloatArray, n: Int, fechado: Boolean, traco: Float, vao: Float, fase: Float,
+        limite: Retangulo, saida: FloatArray,
+    ): Int {
+        val maximo = saida.size / 4
+        val periodo = traco + vao
+        if (n < 2 || traco <= 0f || periodo <= 0f) return 0
+        var pos = ((fase % periodo) + periodo) % periodo
+        var emitidos = 0
+        val segmentos = if (fechado) n else n - 1
+        for (s in 0 until segmentos) {
+            val ax = p[2 * s]; val ay = p[2 * s + 1]
+            val j = (s + 1) % n
+            val bx = p[2 * j]; val by = p[2 * j + 1]
+            val dx = bx - ax; val dy = by - ay
+            val comp = hypot(dx, dy)
+            if (comp <= 0f) continue
+            // Parte do segmento dentro do limite (Liang–Barsky), em comprimento.
+            var t0 = 0f; var t1 = 1f
+            var dentro = true
+            for (lado in 0 until 4) {
+                val q = when (lado) { 0 -> -dx; 1 -> dx; 2 -> -dy; else -> dy }
+                val r = when (lado) { 0 -> ax - limite.esq; 1 -> limite.dir - ax; 2 -> ay - limite.topo; else -> limite.base - ay }
+                if (q == 0f) { if (r < 0f) { dentro = false; break }; continue }
+                val t = r / q
+                if (q < 0f) { if (t > t1) { dentro = false; break }; if (t > t0) t0 = t }
+                else { if (t < t0) { dentro = false; break }; if (t < t1) t1 = t }
+            }
+            if (!dentro) { pos = (pos + comp) % periodo; continue }
+            val ux = dx / comp; val uy = dy / comp
+            var d = t0 * comp
+            pos = (pos + d) % periodo
+            val fim = t1 * comp
+            while (d < fim) {
+                val passo: Float
+                if (pos < traco) {
+                    passo = minOf(traco - pos, fim - d)
+                    if (emitidos >= maximo) return emitidos
+                    val o = 4 * emitidos
+                    saida[o] = ax + ux * d; saida[o + 1] = ay + uy * d
+                    saida[o + 2] = ax + ux * (d + passo); saida[o + 3] = ay + uy * (d + passo)
+                    emitidos++
+                } else {
+                    passo = minOf(periodo - pos, fim - d)
+                }
+                if (passo <= 0f) break
+                d += passo
+                pos += passo
+                if (pos >= periodo) pos -= periodo
+            }
+            pos = (pos + (comp - fim)) % periodo
+        }
+        return emitidos
     }
 
     fun limitesPoligono(poligono: FloatArray): Retangulo {

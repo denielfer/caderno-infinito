@@ -20,7 +20,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Build de uso no tablet: R8 + perfil de inicialização (compilado AOT pelo profileinstaller).
+            // Assinada com a chave de debug, para instalar por cima da debug sem perder os cadernos.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -53,6 +58,7 @@ dependencies {
     implementation(libs.ink.rendering)
     implementation(libs.ink.strokes)
     implementation(libs.input.motionprediction)
+    implementation(libs.androidx.profileinstaller)
 
     testImplementation(libs.junit)
     // org.json de verdade nos testes da JVM (o android.jar só tem a casca).

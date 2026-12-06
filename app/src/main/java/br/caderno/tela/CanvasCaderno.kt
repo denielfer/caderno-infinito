@@ -7,8 +7,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -57,6 +55,7 @@ import br.caderno.modelo.Link
 import br.caderno.modelo.Visor
 import br.caderno.modelo.ZonaVisor
 import br.caderno.modelo.Posicionamento
+import br.caderno.modelo.Geo
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Selecao
 import br.caderno.modelo.TipoPincel
@@ -112,8 +111,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     /** As camadas (ou quem está nelas, ou a ativa) mudaram. */
     var aoMudarCamadas: () -> Unit = {}
 
-    /** O que está desenhado mudou (para refazer as miniaturas das camadas). */
-    var aoMudarConteudo: () -> Unit = {}
+    /** O que está desenhado nas camadas dadas mudou (para refazer as miniaturas delas). */
+    var aoMudarConteudo: (Set<String>) -> Unit = {}
 
     /** Recado curto para o usuário (ex.: a camada ativa está travada). */
     var aoAvisar: (String) -> Unit = {}
@@ -181,7 +180,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     private var ultimosBotoes = 0
 
     init {
-        setBackgroundColor(Color.WHITE)
+        // Sem fundo próprio: a camada pinta o papel (evita pintar a tela inteira duas vezes).
         addView(camada, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(emAndamento, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(sobreposicao, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -202,6 +201,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         s.editor.aoMudarCamadas = {
             // Desfazer pode apagar a camada ativa: passa para uma que existe.
             s.editor.camadaAtiva = s.cena.camadaValida(s.editor.camadaAtiva)
+            // Ordem e opacidade não geram alterações de elementos: a tela só recompõe.
+            camada.aparenciaMudou()
             aoMudarCamadas()
         }
         s.editor.camadaAtiva = s.cena.camadaValida(null)
@@ -235,14 +236,18 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Repassa à camada o que mudou na cena (chamado pelo editor). */
     fun aoMudarCena(alteracoes: List<Alteracao>) {
-        val c = editor?.cena
+        val c = editor?.cena ?: return
+        val mudaram = HashSet<String>()
         for (a in alteracoes) {
-            camada.invalidarArea(a.antes)
-            camada.invalidarArea(a.depois)
+            val agora = c.camadaDe(a.id)
+            val antes = a.camadaAntes ?: agora
+            camada.invalidarArea(a.antes, antes)
+            camada.invalidarArea(a.depois, agora)
+            mudaram += antes; mudaram += agora
             // Só solta a malha de quem foi apagado: o que sai da tela por troca de página volta já já.
-            if (a.depois == null && c?.elemento(a.id)?.visivel != true) camada.tinta.remover(a.id)
+            if (a.depois == null && c.elemento(a.id)?.visivel != true) camada.tinta.remover(a.id)
         }
-        if (alteracoes.isNotEmpty()) aoMudarConteudo()
+        if (mudaram.isNotEmpty()) aoMudarConteudo(mudaram)
     }
 
     // ------------------------------------------------------------------ camadas
@@ -318,12 +323,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     }
 
     /**
-     * Miniatura da camada [id] no que se vê agora: [largura] x [altura] px, fundo transparente.
-     * Mostra o conteúdo mesmo com a camada oculta (e sem a opacidade dela).
+     * Miniatura da camada [id] no que se vê agora: [largura] x [altura] px, fundo transparente,
+     * feita em segundo plano ([pronto] na thread principal). Mostra o conteúdo mesmo com a camada
+     * oculta (e sem a opacidade dela).
      */
-    fun miniaturaCamada(id: String, largura: Int, altura: Int): Bitmap? {
-        val c = editor?.cena ?: return null
-        return camada.miniatura(c, id, areaVisivel(), largura, altura)
+    fun pedirMiniaturaCamada(id: String, largura: Int, altura: Int, pronto: (Bitmap?) -> Unit) {
+        val c = editor?.cena ?: return pronto(null)
+        camada.pedirMiniatura(c, id, areaVisivel(), largura, altura, pronto)
     }
 
     val podeDesfazer get() = editor?.podeDesfazer == true
@@ -388,7 +394,10 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     private fun registrarZoom() {
         estado.zoomPorcento = (viewport.zoomRelativo * 100).roundToInt()
-        estado.ultimoZoomMs = SystemClock.uptimeMillis()
+        // O indicador some 1,8 s depois do último aviso: avisar a cada quadro da pinça só
+        // reiniciaria o efeito dele à toa.
+        val agora = SystemClock.uptimeMillis()
+        if (agora - estado.ultimoZoomMs > 250L) estado.ultimoZoomMs = agora
     }
 
     /** A área do mundo que está na tela. */
@@ -1246,7 +1255,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         append(" · pressão: %.2f (traço %.2f–%.2f)".format(pressao, pressaoMin, pressaoMax))
         append(" · amostras: $taxaHz Hz · palma ignorada: $ignorados")
         append(" · zoom: ${(viewport.zoomRelativo * 100).toInt()}%")
-        append(" · traços: ${sessao?.cena?.quantidadeVisivel ?: 0} (na tela ${camada.tracosNaTela}, ${camada.blocosDesenhados} blocos)")
+        append(" · traços: ${sessao?.cena?.quantidadeVisivel ?: 0} (na tela ${camada.contarNaTela()}, ${camada.blocosDesenhados} blocos, ${camada.descreverModo()})")
         append(" · quadro: %.1f ms".format(camada.msUltimoQuadro))
         append(" · botões: 0x${Integer.toHexString(ultimosBotoes)} · tecla: $ultimaTecla")
         sessao?.erroGravacao?.let { append(" · ERRO AO GRAVAR: ${it.message}") }
@@ -1291,13 +1300,18 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         private var raioMenu = 22f * densidade
         private var raioCard = 20f * densidade
 
+        // Contorno tracejado desenhado traço a traço (ver Geo.tracejar): sem DashPathEffect.
         private val tracejado = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; color = corAcento; strokeWidth = 1.75f * densidade
-            pathEffect = DashPathEffect(floatArrayOf(6f * densidade, 4f * densidade), 0f)
         }
-        private val preenchSelecao = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Sem antisserrilhado de propósito: um caminho grande e côncavo (o laço) com AA vira uma
+        // máscara de software na GPU a cada quadro; com alfa 0x14 a borda serrilhada não aparece.
+        private val preenchSelecao = Paint().apply {
             style = Paint.Style.FILL; color = (corAcento and 0x00FFFFFF) or (0x14 shl 24)
         }
+        private var faseTracejado = 0f
+        private var contorno = FloatArray(64)
+        private val tracos = FloatArray(4 * 4000)
         private val preenchAlcaSombra = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = corSuperficie
@@ -1398,8 +1412,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 if (passo != ultimoPassoTracejado) {
                     ultimoPassoTracejado = passo
                     val periodo = 10f * densidade
-                    val fase = (agora % 700L) / 700f * periodo
-                    tracejado.pathEffect = DashPathEffect(floatArrayOf(6f * densidade, 4f * densidade), -fase)
+                    faseTracejado = -(agora % 700L) / 700f * periodo
                 }
             }
             desenharLaco(canvas)
@@ -1505,7 +1518,22 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             }
             caminho.close()
             canvas.drawPath(caminho, preenchSelecao)
-            canvas.drawPath(caminho, tracejado)
+            val n = pontosLaco.size / 2
+            if (contorno.size < 2 * n) contorno = FloatArray(2 * n + 64)
+            for (j in 0 until n) {
+                contorno[2 * j] = viewport.paraTelaX(pontosLaco[2 * j])
+                contorno[2 * j + 1] = viewport.paraTelaY(pontosLaco[2 * j + 1])
+            }
+            desenharTracejado(canvas, n)
+        }
+
+        /** Os [n] primeiros pontos de [contorno] (tela), fechados, em tracejado animado. */
+        private fun desenharTracejado(canvas: Canvas, n: Int) {
+            val m = tracejado.strokeWidth
+            val limite = Retangulo(-m, -m, width + m, height + m)
+            val k = Geo.tracejar(contorno, n, true, 6f * densidade, 4f * densidade, faseTracejado, limite, tracos)
+            // Um drawLine por traço: a GPU faz cada um como um retângulo, sem máscara de caminho.
+            for (i in 0 until k) canvas.drawLine(tracos[4 * i], tracos[4 * i + 1], tracos[4 * i + 2], tracos[4 * i + 3], tracejado)
         }
 
         private fun desenharSelecao(canvas: Canvas, sel: Selecao, agora: Long) {
@@ -1523,7 +1551,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             for (j in 1 until 4) caminho.lineTo(viewport.paraTelaX(k[2 * j]), viewport.paraTelaY(k[2 * j + 1]))
             caminho.close()
             canvas.drawPath(caminho, preenchSelecao)
-            canvas.drawPath(caminho, tracejado)
+            for (j in 0 until 8) contorno[j] = if (j % 2 == 0) viewport.paraTelaX(k[j]) else viewport.paraTelaY(k[j])
+            desenharTracejado(canvas, 4)
 
             val raio = 7.5f * densidade
             for (j in 0 until 4) {
