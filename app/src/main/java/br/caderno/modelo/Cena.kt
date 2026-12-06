@@ -19,6 +19,7 @@ data class Alteracao(val id: IdElemento, val antes: Retangulo?, val depois: Reta
 class Cena(val disp: Long) {
     private val elementos = HashMap<IdElemento, Elemento>()
     private val listaImagens = ArrayList<Imagem>()
+    private val listaLinks = ArrayList<Link>()
     private val listaVisores = ArrayList<Visor>()
     private val pendentes = HashMap<IdElemento, Registro.Altera>()
     private val meta = HashMap<String, Registro.Meta>()
@@ -56,6 +57,7 @@ class Cena(val disp: Long) {
 
     /** Todas as imagens (inclusive apagadas), para a camada percorrer sem consultar o índice inteiro. */
     val imagens: List<Imagem> get() = listaImagens
+    val links: List<Link> get() = listaLinks
 
     /** Todos os visualizadores de PDF (inclusive apagados). */
     val visores: List<Visor> get() = listaVisores
@@ -192,8 +194,19 @@ class Cena(val disp: Long) {
                         indice.limites(v.id)?.let { saida += Alteracao(v.id, it, it) }
                         reindexarFilhos(v.id, saida)
                     }
+                    PreviaWeb.hashDaChave(r.chave)?.let { h -> previaMudou(h, saida) }
                 }
             }
+        }
+    }
+
+    /** Chegou (ou mudou) a prévia do endereço de hash [h]: os cartões dele na tela mudam de desenho. */
+    private fun previaMudou(h: String, saida: MutableList<Alteracao>) {
+        for (el in listaLinks) {
+            if (!el.destino.startsWith("web:")) continue
+            val url = (Destino.ler(el.destino) as? Destino.Web)?.url ?: continue
+            if (PreviaWeb.hash(url) != h) continue
+            indice.limites(el.id)?.let { saida += Alteracao(el.id, it, it) }
         }
     }
 
@@ -210,6 +223,7 @@ class Cena(val disp: Long) {
         elementos[id] = t
         entrarNaCamada(id, camadaDe(id))
         if (t is Imagem) listaImagens += t
+        if (t is Link) listaLinks += t
         if (t is Visor) listaVisores += t
         reindexar(t, sempre = false)?.let { saida += it }
         if (t is Visor) reindexarFilhos(t.id, saida)
