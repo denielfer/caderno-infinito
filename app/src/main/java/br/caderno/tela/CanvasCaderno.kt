@@ -454,6 +454,17 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         }
     }
 
+    /** A caixa do link [id] na tela (coordenadas desta View); null se ele não existe mais. */
+    fun caixaDoLink(id: IdElemento): RectF? {
+        val l = editor?.cena?.elemento(id) as? Link ?: return null
+        if (!l.visivel) return null
+        val r = l.limitesMundo
+        return RectF(viewport.paraTelaX(r.esq), viewport.paraTelaY(r.topo), viewport.paraTelaX(r.dir), viewport.paraTelaY(r.base))
+    }
+
+    /** Quantos pixels da tela vale uma unidade do mundo agora. */
+    val escalaTela: Float get() = viewport.escala
+
     /** O lugar que está na tela: o centro, no mundo, e o zoom (1 = 100%). */
     fun lugarAtual() = Destino.Lugar(xMundo(width / 2f), yMundo(height / 2f), viewport.escala / densidade)
 

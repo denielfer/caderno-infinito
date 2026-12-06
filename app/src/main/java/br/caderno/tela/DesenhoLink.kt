@@ -53,6 +53,7 @@ class DesenhoLink {
     private val raios = FloatArray(8)
     private val caminho = Path()
     private val pinturaBitmap = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val iconePlay = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** O bitmap de um anexo da prévia, se já carregou ([CacheMiniaturas]). */
     var miniatura: (String) -> Bitmap? = { null }
@@ -73,6 +74,7 @@ class DesenhoLink {
         iconePreench.color = CoresCartaoLink.misturar(p.fundo, p.icone, if (escuro) 0.30f else 0.20f)
         borda.color = p.borda
         icone.color = p.icone
+        iconePlay.color = p.icone
         seta.color = CoresCartaoLink.misturar(p.subtitulo, p.icone, 0.35f)
         titulo.color = p.titulo
         subtitulo.color = p.subtitulo
@@ -92,13 +94,45 @@ class DesenhoLink {
 
         val previa = cartao.previa
         val chaveFoto = previa?.imagem ?: cartao.miniatura
-        // Sem imagem não há o que escolher: o cartão mostra os dados.
-        val modo = if (chaveFoto == null) ExibicaoLink.DADOS else cartao.exibicao
+        // Sem imagem não há o que escolher: o cartão mostra os dados. O vivo (só na web) é o
+        // cartão normal com um selo de tocar.
+        val vivo = cartao.exibicao == ExibicaoLink.VIVO && cartao.icone == CartaoLink.Icone.WEB && cartao.valido
+        val modo = when {
+            chaveFoto == null -> ExibicaoLink.DADOS
+            cartao.exibicao == ExibicaoLink.VIVO -> ExibicaoLink.AMBOS
+            else -> cartao.exibicao
+        }
         if (modo == ExibicaoLink.IMAGEM) {
             desenharSoImagem(canvas, cartao, miniatura(chaveFoto!!), raio)
             canvas.drawRoundRect(face, raio, raio, borda)
             return
         }
+        if (vivo) {
+            desenharMenosSelo(canvas, cartao, l, a, raio, modo, previa, chaveFoto)
+            // No grande, no canto de cima à direita; no compacto, por cima da caixa da esquerda.
+            val grande = previa != null && l / a < PROPORCAO_GRANDE
+            val caixaLado = min(a * 0.62f, l * 0.32f)
+            val r = if (grande) min(face.width(), face.height()) * 0.1f else caixaLado * 0.3f
+            val sx = if (grande) face.right - r * 1.45f else a * 0.19f + caixaLado / 2f
+            val sy = if (grande) face.top + r * 1.45f else a / 2f
+            canvas.drawCircle(sx, sy, r, profundidade)
+            canvas.drawCircle(sx, sy, r * 0.92f, fundo)
+            caminho.reset()
+            caminho.moveTo(sx - r * 0.3f, sy - r * 0.42f)
+            caminho.lineTo(sx + r * 0.48f, sy)
+            caminho.lineTo(sx - r * 0.3f, sy + r * 0.42f)
+            caminho.close()
+            canvas.drawPath(caminho, iconePlay)
+            return
+        }
+        desenharMenosSelo(canvas, cartao, l, a, raio, modo, previa, chaveFoto)
+    }
+
+    /** O cartão no [modo] AMBOS ou DADOS (a face já está pintada). */
+    private fun desenharMenosSelo(
+        canvas: Canvas, cartao: CartaoLink, l: Float, a: Float, raio: Float,
+        modo: ExibicaoLink, previa: br.caderno.modelo.PreviaWeb?, chaveFoto: String?,
+    ) {
         val foto = if (modo == ExibicaoLink.DADOS) null else chaveFoto?.let(miniatura)
         val favicon = previa?.icone?.let(miniatura)
         if (previa != null && l / a < PROPORCAO_GRANDE) {

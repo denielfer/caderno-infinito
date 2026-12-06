@@ -32,7 +32,7 @@ import br.caderno.modelo.IdElemento
  */
 data class EscolhaExibicao(val ids: List<IdElemento>, val atual: ExibicaoLink?, val todosNoPadrao: Boolean)
 
-/** "Exibir" do menu da seleção: só a imagem, só os dados, os dois, ou o padrão dos Ajustes. */
+/** "Exibir" do menu da seleção: só a imagem, só os dados, os dois, vivo, ou o padrão dos Ajustes. */
 @Composable
 fun DialogoExibicaoLink(
     escolha: EscolhaExibicao,
@@ -57,7 +57,7 @@ fun DialogoExibicaoLink(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        "Vale quando o destino tem imagem (a da página ou a foto do caderno).",
+                        "Imagem e dados valem quando o destino tem imagem (a da página ou a foto do caderno).",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textoSecundario,
                     )
@@ -73,6 +73,7 @@ fun DialogoExibicaoLink(
                                 ExibicaoLink.AMBOS -> "A imagem, o título e a descrição"
                                 ExibicaoLink.IMAGEM -> "Só a imagem, ocupando o cartão"
                                 ExibicaoLink.DADOS -> "Título, descrição e site, sem a imagem"
+                                ExibicaoLink.VIVO -> "Links da web: tocar no cartão toca o vídeo ou abre a página ali mesmo"
                             },
                             selecionada = !escolha.todosNoPadrao && escolha.atual == e,
                         ) { aoEscolher(e) }
