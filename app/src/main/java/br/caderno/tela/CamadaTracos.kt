@@ -15,6 +15,7 @@ import android.os.Trace
 import android.view.View
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import br.caderno.Viewport
+import br.caderno.dados.Diagnostico
 import br.caderno.dados.Anexos
 import br.caderno.modelo.Cena
 import br.caderno.modelo.Afim
@@ -123,12 +124,15 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     private val rectBloco = RectF()
     private val rectFonte = android.graphics.Rect()
 
-    /** Thread dos esboços (blocos do zoom afastado e miniaturas das camadas). */
-    private val trabalhador: ExecutorService = Executors.newSingleThreadExecutor { r ->
+    /**
+     * Threads dos esboços (blocos do zoom afastado e miniaturas das camadas). Mais de uma: ao
+     * abrir um caderno já afastado, a tela inteira espera por elas.
+     */
+    private val trabalhador: ExecutorService = Executors.newFixedThreadPool(THREADS_ESBOCO) { r ->
         Thread(r, "esbocos").apply { priority = Thread.NORM_PRIORITY - 1 }
     }
-    /** Só usado na thread [trabalhador]. */
-    private val desenhoEsboco = DesenhoEsboco()
+    /** Um por thread de [trabalhador] (guarda caminhos e tintas reaproveitados). */
+    private val desenhoEsboco = ThreadLocal.withInitial { DesenhoEsboco() }
     private val principal = Handler(Looper.getMainLooper())
     private val mundoParaTela = Matrix()
     private val tmp = Matrix()
@@ -220,6 +224,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             aoDescartar = { id -> c?.elemento(id)?.let { descartarArea(it.limitesMundo) } },
         )
         ocultos.clear()
+        abertoEmNs = if (c != null) System.nanoTime() else 0L
         paginasVisor.clear()
         for (b in blocos.values) for (no in b.nos.values) no.node.discardDisplayList()
         blocos.clear()
@@ -427,6 +432,27 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         // Saiu do zoom afastado faz um tempo: solta as imagens dos blocos.
         if (!usandoImagens && blocosImagem.isNotEmpty() && quadro - ultimoQuadroComImagens > 240) descartarImagens()
         msUltimoQuadro = (System.nanoTime() - inicio) / 1e6f
+        if (abertoEmNs != 0L) medirAbertura(c)
+    }
+
+    /** Diagnóstico da abertura: quando o 1º quadro saiu e quando a tela ficou completa. */
+    private var abertoEmNs = 0L
+    private var primeiroQuadroMs = -1L
+
+    private fun medirAbertura(c: Cena) {
+        val ms = (System.nanoTime() - abertoEmNs) / 1_000_000
+        if (primeiroQuadroMs < 0) {
+            primeiroQuadroMs = ms
+            Diagnostico.registrar("tela: 1º quadro ${ms} ms depois de conectar (gastou ${msUltimoQuadro.toInt()} ms, ${if (usandoImagens) "imagens" else "vetores"})")
+        }
+        val faltam = if (usandoImagens) blocosImagem.values.count { it.usoEm == quadro && it.bitmap == null && !it.vazio } else 0
+        val imagensFaltando = imagens.esperando()
+        if (faltam == 0 && imagensFaltando == 0) {
+            val n = if (usandoImagens) blocosImagem.values.count { it.usoEm == quadro } else blocosDesenhados
+            Diagnostico.registrar("tela: completa ${ms} ms depois de conectar ($n blocos)")
+            abertoEmNs = 0L
+            primeiroQuadroMs = -1L
+        }
     }
 
     /** Um nó que só precisa ser regravado porque o zoom mudou (a qualidade da malha). */
@@ -577,12 +603,21 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         val tx0 = NivelDetalhe.bloco(visivel.esq, nivel); val tx1 = NivelDetalhe.bloco(visivel.dir, nivel)
         val ty0 = NivelDetalhe.bloco(visivel.topo, nivel); val ty1 = NivelDetalhe.bloco(visivel.base, nivel)
         var desenhados = 0
+        // Pedidos do centro para fora: é o que aparece primeiro ao abrir já afastado.
+        val pedir = ArrayList<BlocoImagem>()
         for (ty in ty0..ty1) for (tx in tx0..tx1) {
             val k = NivelDetalhe.chave(nivel, tx, ty)
             val e = blocosImagem.getOrPut(k) { BlocoImagem(k, nivel, NivelDetalhe.area(nivel, tx, ty)) }
             e.usoEm = quadro
             val desatualizado = e.conteudoDesenhado != e.versaoConteudo || (!e.vazio && e.aparenciaDesenhada != aparencia)
-            if (desatualizado && !e.pedindo) pedirImagem(e, c, aparencia)
+            if (desatualizado && !e.pedindo) pedir += e
+        }
+        if (pedir.isNotEmpty()) {
+            val ordem = OrdemRegravacao.porDistancia(pedir.map { it.area.centroX to it.area.centroY }, visivel.centroX, visivel.centroY)
+            for (i in ordem) pedirImagem(pedir[i], c, aparencia)
+        }
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val e = blocosImagem[NivelDetalhe.chave(nivel, tx, ty)] ?: continue
             val bmp = e.bitmap
             if (bmp != null) {
                 rectBloco.set(e.area.esq, e.area.topo, e.area.dir, e.area.base)
@@ -639,7 +674,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             val s = NivelDetalhe.pxPorUnidade(e.nivel)
             cv.scale(s, s)
             cv.translate(-e.area.esq, -e.area.topo)
-            desenhoEsboco.desenhar(cv, itens, s, opacidades)
+            desenhoEsboco.get()!!.desenhar(cv, itens, s, opacidades)
             return bmp
         } finally {
             Trace.endSection()
@@ -763,7 +798,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                             cv.scale(esc, esc)
                             cv.translate(-area.esq, -area.topo)
                             cv.clipRect(area.esq, area.topo, area.dir, area.base)
-                            desenhoEsboco.desenhar(cv, itens, esc, null)
+                            desenhoEsboco.get()!!.desenhar(cv, itens, esc, null)
                         }
                     }
                 } finally {
@@ -908,6 +943,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
 
         /** Tempo por quadro para regravar blocos só pela qualidade depois de um zoom. */
         private const val ORCAMENTO_ZOOM_NS = 4_000_000L
+        private val THREADS_ESBOCO = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(1, 3)
 
         /** Memória para as imagens dos blocos do zoom afastado. */
         private const val ORCAMENTO_IMAGENS = 96L * 1024 * 1024
