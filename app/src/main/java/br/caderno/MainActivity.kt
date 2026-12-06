@@ -35,6 +35,9 @@ import androidx.lifecycle.lifecycleScope
 import android.provider.Settings
 import br.caderno.dados.Diagnostico
 import br.caderno.dados.Anexos
+import br.caderno.dados.BuscadorPrevia
+import br.caderno.dados.MiniaturasDestino
+import br.caderno.tela.Fotografo
 import br.caderno.sinc.ControleSinc
 import br.caderno.dados.Importador
 import br.caderno.dados.ModoJogo
@@ -46,6 +49,7 @@ import br.caderno.modelo.Arvore
 import br.caderno.modelo.CartaoLink
 import br.caderno.modelo.Destino
 import br.caderno.modelo.Link
+import br.caderno.modelo.PreviaWeb
 import br.caderno.modelo.NivelDetalhe
 import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Cena
@@ -68,6 +72,10 @@ import br.caderno.ui.AcoesArvore
 import br.caderno.ui.AcoesCanvas
 import br.caderno.ui.AcoesDialogoLink
 import br.caderno.ui.DialogoLink
+import br.caderno.ui.Espiada
+import br.caderno.ui.EspiadaLink
+import br.caderno.ui.EstadoEspiada
+import br.caderno.ui.TipoEspiada
 import br.caderno.ui.ItemDestinoLink
 import br.caderno.ui.PassoLink
 import br.caderno.ui.AnelDeCoresView
@@ -97,8 +105,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 
 /**
@@ -118,6 +128,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var hudZoom: ComposeView
     private lateinit var hudFerramenta: FrameLayout
     private lateinit var faixaLugar: ComposeView
+
+    /** A espiada de um link (caneta pairando sobre o cartão), flutuando ao lado dele. */
+    private lateinit var espiadaView: ComposeView
+    private val estadoEspiada = EstadoEspiada()
+
+    /** A caixa do cartão espiado, nas coordenadas da [raiz]. */
+    private val caixaEspiada = android.graphics.RectF()
     private lateinit var painelCamadas: ComposeView
     /** O canvas e, à direita dele, o painel de camadas. */
     private lateinit var areaCanvas: FrameLayout
@@ -146,6 +163,26 @@ class MainActivity : ComponentActivity() {
     private var disp = 0L
     private val principal by lazy { Handler(Looper.getMainLooper()) }
     private val fundo = Executors.newSingleThreadExecutor { r -> Thread(r, "arquivos-arvore") }
+
+    /**
+     * Busca das prévias dos links da web: a do link sendo inserido (alguém esperando) e, à parte,
+     * as dos links antigos sem prévia, para aquela não esperar na fila destas.
+     */
+    private val rede = Executors.newSingleThreadExecutor { r -> Thread(r, "previas") }
+    private val redeFundo = Executors.newSingleThreadExecutor { r -> Thread(r, "previas-fundo").apply { priority = Thread.MIN_PRIORITY } }
+    private val buscador = BuscadorPrevia()
+
+    /** O link da web esperando a prévia para entrar (o diálogo "Buscando a prévia"); null = nenhum. */
+    private var linkEsperandoPrevia: String? = null
+
+    /** Fotos dos destinos dos links internos (cadernos e lugares), só neste aparelho. */
+    private val miniaturasDestino by lazy { MiniaturasDestino(File(filesDir, "miniaturas")) }
+
+    /** O lugar aberto por um link: ao sair dele (se a tela ainda estiver lá), a foto dele é refeita. */
+    private var lugarVisitado: Destino.Caderno? = null
+
+    /** Prévias já pedidas neste processo ("<caderno> <url>"), para não buscar de novo a cada abertura. */
+    private val previasPedidas = HashSet<String>()
     private val pastaCadernos get() = File(filesDir, "cadernos")
     private var anelParaSelecao = false
     private var layoutAplicado: LayoutBarra? = null
@@ -236,14 +273,22 @@ class MainActivity : ComponentActivity() {
         estado = EstadoApp(prefs)
 
         canvas = CanvasCaderno(this, estado)
+        canvas.camada.miniaturasDestino = miniaturasDestino
+        fundo.execute {
+            miniaturasDestino.carregar()
+            principal.post { canvas.camada.invalidarLinks() }
+        }
         canvas.abrirAnel = { x, y, botao, paraSelecao, pelaCaneta -> abrirAnel(x, y, botao, paraSelecao, pelaCaneta) }
         canvas.soltarBotaoCores = { if (anel.aberto) anel.aoBotaoDaCanetaSolto() }
         canvas.aoAbrirLink = { abrirLink(it) }
+        canvas.aoEspiarLink = { link, caixa -> if (link == null) fecharEspiada() else mostrarEspiada(link, caixa) }
         canvas.aoEscolherPagina = { visor, atual, total -> estado.escolhaPagina = EscolhaPagina(visor, atual, total) }
         canvas.camada.cartaoDe = { link ->
-            val s = sessaoArvore
-            if (s == null || !estadoGaveta.carregada) CartaoLink(CartaoLink.Icone.CADERNO, "…", "", true)
-            else CartaoLink.de(link.destino, s.arvore)
+            val arvore = sessaoArvore?.takeIf { estadoGaveta.carregada }?.arvore
+            val cena = canvas.sessaoAtual?.editor?.cena
+            val c = CartaoLink.de(link.destino, arvore) { cena?.meta(it) }
+            val d = Destino.ler(link.destino) as? Destino.Caderno
+            if (c.valido && d != null && miniaturasDestino.existe(d)) c.copy(miniatura = miniaturasDestino.chave(d)) else c
         }
         estadoCamadas = EstadoCamadas(prefs.getBoolean("camadas_recolhido", false))
         canvas.aoMudarCamadas = { atualizarCamadas() }
@@ -372,6 +417,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        espiadaView = ComposeView(this).apply {
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+            setContent {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
+                    estadoEspiada.atual?.let { EspiadaLink(it, estadoEspiada.imagem) }
+                }
+            }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> posicionarEspiada() }
+        }
+
         faixaLugar = ComposeView(this).apply {
             visibility = View.GONE
             setContent {
@@ -426,6 +483,7 @@ class MainActivity : ComponentActivity() {
                 },
             )
             addView(faixaLugar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            addView(espiadaView, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
             addView(gaveta, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(anel, FrameLayout.LayoutParams(MATCH, MATCH))
         }
@@ -503,10 +561,12 @@ class MainActivity : ComponentActivity() {
         val inicioNs = System.nanoTime()
         sessao?.let { antigo ->
             salvarViewport()
+            fotografarSaida()
             canvas.desconectar()
             antigo.fechar()
         }
         idCaderno = id
+        if (lugarVisitado?.id != id) lugarVisitado = null
         estadoGaveta.cadernoAtual = id
         atualizarNomeCadernoAtual()
         prefs().edit().putString("caderno_atual", id).apply()
@@ -541,6 +601,7 @@ class MainActivity : ComponentActivity() {
                 }
                 // O que ficou fora da tela: em segundo plano, do mais perto para o mais longe.
                 tinta.prepararEmFundo(sess.tracosParaDepois)
+                completarPrevias(sess)
                 depois?.invoke()
                 compartilhadoPendente?.let { compartilhadoPendente = null; receberCompartilhado(it) }
             },
@@ -698,9 +759,16 @@ class MainActivity : ComponentActivity() {
         if (ehCompartilhamento(intent)) receberCompartilhado(intent)
     }
 
-    /** "Compartilhar com Meu caderno": imagens entram no caderno aberto; PDF pergunta. */
+    /** "Compartilhar com Meu caderno": imagens entram no caderno aberto; PDF pergunta; um endereço vira link. */
     private fun receberCompartilhado(intent: Intent) {
         if (canvas.sessaoAtual == null) { compartilhadoPendente = intent; return }
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val url = Destino.enderecoNoTexto(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+                ?: return avisar("O texto compartilhado não tem um endereço da web")
+            fecharGaveta()
+            acoesLink.linkWeb(url)
+            return
+        }
         val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
             IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         } else {
@@ -775,6 +843,7 @@ class MainActivity : ComponentActivity() {
     private fun abrirGaveta() = mostrarGaveta(mostrarCadernoAtual = true)
 
     private fun mostrarGaveta(mostrarCadernoAtual: Boolean) {
+        canvas.fecharEspiada()
         val a = sessaoArvore?.arvore
         if (a != null) {
             // Mostra o caderno aberto: abre as pastas acima dele.
@@ -819,7 +888,13 @@ class MainActivity : ComponentActivity() {
                 onBackPressedDispatcher.onBackPressed()
                 return
             }
-            if (v.caderno == idCaderno) canvas.restaurarViewport(v.vista) else abrirCaderno(v.caderno, vista = v.vista)
+            if (v.caderno == idCaderno) {
+                fotografarLugarVisitado()
+                lugarVisitado = null
+                canvas.restaurarViewport(v.vista)
+            } else {
+                abrirCaderno(v.caderno, vista = v.vista)
+            }
         }
     }
 
@@ -911,6 +986,7 @@ class MainActivity : ComponentActivity() {
 
     /** Toque do dedo num link: abre o destino (caderno, lugar, pasta ou página da web). */
     private fun abrirLink(link: Link) {
+        canvas.fecharEspiada()
         val a = sessaoArvore?.arvore ?: return
         val cartao = CartaoLink.de(link.destino, a)
         when (val d = Destino.ler(link.destino)) {
@@ -919,6 +995,8 @@ class MainActivity : ComponentActivity() {
                 if (d.id == idCaderno && d.lugar == null) return avisar("Esse link é para este caderno")
                 historico.empilhar(HistoricoVisitas.Visita(idCaderno, canvas.estadoViewport()))
                 atualizarVoltar()
+                fotografarLugarVisitado()
+                lugarVisitado = d.takeIf { it.lugar != null }
                 if (d.id == idCaderno) canvas.irPara(d.lugar!!, animar = true) else abrirCaderno(d.id, lugar = d.lugar)
             }
             is Destino.Pasta -> {
@@ -937,6 +1015,110 @@ class MainActivity : ComponentActivity() {
             }
             null -> avisar("Esse link foi feito numa versão mais nova do app")
         }
+    }
+
+    /** A caneta pairou sobre [link] (cuja caixa na tela do canvas é [caixa]): mostra para onde ele leva. */
+    private fun mostrarEspiada(link: Link, caixa: android.graphics.RectF) {
+        if (gaveta.visibility == View.VISIBLE || estado.passoLink != null) return
+        val arvore = sessaoArvore?.takeIf { estadoGaveta.carregada }?.arvore
+        val s = canvas.sessaoAtual ?: return
+        val cena = s.editor.cena
+        val cartao = CartaoLink.de(link.destino, arvore) { cena.meta(it) }
+        var arquivo: File? = null
+        val quebrado = Espiada(TipoEspiada.QUEBRADO, cartao.titulo, cartao.subtitulo)
+        val e = when (val d = Destino.ler(link.destino)) {
+            is Destino.Caderno -> if (!cartao.valido) quebrado else {
+                val lugar = d.lugar != null
+                val tem = miniaturasDestino.existe(d)
+                if (tem) arquivo = miniaturasDestino.arquivo(miniaturasDestino.chave(d))
+                Espiada(
+                    tipo = if (lugar) TipoEspiada.LUGAR else TipoEspiada.CADERNO,
+                    titulo = cartao.titulo,
+                    subtitulo = if (lugar) "Lugar no caderno" else "Caderno · abre onde parou",
+                    comImagem = tem,
+                    proporcao = if (canvas.height > 0) canvas.width.toFloat() / canvas.height else 1.5f,
+                    semImagem = if (tem) null
+                    else "A miniatura aparece depois que você passar por ${if (lugar) "esse lugar" else "esse caderno"} neste tablet.",
+                )
+            }
+            is Destino.Pasta -> if (!cartao.valido || arvore == null) quebrado else {
+                val filhos = arvore.filhos(d.id)
+                Espiada(
+                    tipo = TipoEspiada.PASTA,
+                    titulo = cartao.titulo,
+                    subtitulo = when (filhos.size) { 0 -> "Pasta"; 1 -> "Pasta · 1 item"; else -> "Pasta · ${filhos.size} itens" },
+                    itens = filhos.take(ITENS_ESPIADA).map { it.nome.ifBlank { "Sem título" } to (it.tipo == TipoNo.PASTA) },
+                    mais = (filhos.size - ITENS_ESPIADA).coerceAtLeast(0),
+                )
+            }
+            is Destino.Web -> {
+                val p = cartao.previa
+                if (p?.imagem != null) arquivo = Anexos(s.pasta).arquivo(p.imagem)
+                val endereco = d.url.substringAfter("://")
+                Espiada(
+                    tipo = TipoEspiada.WEB,
+                    titulo = cartao.titulo,
+                    subtitulo = listOfNotNull(p?.site?.takeIf { it.isNotBlank() }, endereco).joinToString(" · "),
+                    descricao = p?.descricao.orEmpty(),
+                    comImagem = arquivo != null,
+                    proporcao = 1.91f,
+                )
+            }
+            null -> quebrado
+        }
+        // A caixa do cartão nas coordenadas da raiz (a espiada é filha dela).
+        val pc = IntArray(2).also { canvas.getLocationInWindow(it) }
+        val pr = IntArray(2).also { raiz.getLocationInWindow(it) }
+        caixaEspiada.set(caixa)
+        caixaEspiada.offset((pc[0] - pr[0]).toFloat(), (pc[1] - pr[1]).toFloat())
+        estadoEspiada.atual = e
+        estadoEspiada.imagem = null
+        espiadaView.visibility = View.VISIBLE
+        posicionarEspiada()
+        val arq = arquivo ?: return
+        fundo.execute {
+            val bmp = runCatching { decodificarReduzida(arq, LADO_FOTO) }.getOrNull()
+            principal.post { if (estadoEspiada.atual === e && bmp != null) estadoEspiada.imagem = bmp.asImageBitmap() }
+        }
+    }
+
+    private fun fecharEspiada() {
+        estadoEspiada.atual = null
+        estadoEspiada.imagem = null
+        if (::espiadaView.isInitialized) espiadaView.visibility = View.GONE
+    }
+
+    /** Ao lado do cartão (à direita ou à esquerda); sem espaço dos lados, embaixo ou em cima dele. */
+    private fun posicionarEspiada() {
+        val v = espiadaView
+        if (v.visibility != View.VISIBLE || v.width == 0 || v.height == 0) return
+        val m = 12f * resources.displayMetrics.density
+        val r = caixaEspiada
+        val minX = raiz.paddingLeft + m
+        val maxX = maxOf(minX, raiz.width - raiz.paddingRight - m - v.width)
+        val minY = raiz.paddingTop + m
+        val maxY = maxOf(minY, raiz.height - raiz.paddingBottom - m - v.height)
+        var x = r.right + m
+        if (x > maxX) x = r.left - m - v.width
+        val y: Float
+        if (x < minX) {
+            x = (r.centerX() - v.width / 2f).coerceIn(minX, maxX)
+            y = if (r.bottom + m <= maxY) r.bottom + m else r.top - m - v.height
+        } else {
+            y = r.centerY() - v.height / 2f
+        }
+        v.translationX = x - raiz.paddingLeft
+        v.translationY = y.coerceIn(minY, maxY) - raiz.paddingTop
+    }
+
+    /** [arq] decodificado com no máximo [lado] px no lado maior (de 2 em 2, sem passar muito). */
+    private fun decodificarReduzida(arq: File, lado: Int): android.graphics.Bitmap? {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(arq.path, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null
+        var amostra = 1
+        while (maxOf(o.outWidth, o.outHeight) / (amostra * 2) >= lado) amostra *= 2
+        return android.graphics.BitmapFactory.decodeFile(arq.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = amostra })
     }
 
     /** Inserir → Link…: escolhe o destino na árvore (ou um endereço da web). */
@@ -974,13 +1156,101 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun linkWeb(url: String) {
+            val s = canvas.sessaoAtual ?: return
+            val host = url.substringAfter("://").substringBefore('/').substringBefore('?').removePrefix("www.")
+            linkEsperandoPrevia = url
+            estado.passoLink = PassoLink.Buscando(url, host)
+            buscarPrevia(s, url) { previa ->
+                if (linkEsperandoPrevia != url) return@buscarPrevia // inseriu sem esperar ou cancelou
+                linkEsperandoPrevia = null
+                estado.passoLink = null
+                if (canvas.sessaoAtual === s) canvas.inserirLink(Destino.Web(url), grande = previa?.imagem != null)
+            }
+        }
+
+        override fun inserirSemPrevia(url: String) {
+            // A busca continua: quando a prévia chegar, o cartão compacto já a mostra.
+            linkEsperandoPrevia = null
             estado.passoLink = null
             canvas.inserirLink(Destino.Web(url))
         }
 
         override fun cancelar() {
+            linkEsperandoPrevia = null
             estado.passoLink = null
         }
+    }
+
+    /**
+     * Busca em segundo plano a prévia de [url] para o caderno de [s], grava nele (se ainda estiver
+     * aberto) e chama [depois] na thread principal com ela (null se não deu).
+     */
+    private fun buscarPrevia(s: SessaoCaderno, url: String, fila: ExecutorService = rede, depois: (PreviaWeb?) -> Unit = {}) {
+        val pedido = "${s.pasta.name} $url"
+        previasPedidas += pedido
+        val anexos = Anexos(s.pasta)
+        fila.execute {
+            val previa = runCatching { buscador.buscar(url, anexos) }.getOrNull()
+            principal.post {
+                if (canvas.sessaoAtual !== s) {
+                    previasPedidas -= pedido // trocou de caderno: tenta de novo quando ele abrir
+                } else if (previa != null) {
+                    for ((k, v) in PreviaWeb.valores(url, previa)) s.editor.definirMeta(k, v)
+                }
+                depois(previa)
+            }
+        }
+    }
+
+    /**
+     * Links da web do caderno que ainda não têm prévia (feitos antes dela, ou sem internet na
+     * hora): busca em segundo plano, uma vez por abertura do app.
+     */
+    private fun completarPrevias(s: SessaoCaderno) {
+        val cena = s.editor.cena
+        val urls = cena.links.asSequence()
+            .filter { it.visivel }
+            .mapNotNull { (Destino.ler(it.destino) as? Destino.Web)?.url }
+            .distinct()
+            .filter { PreviaWeb.ler(it) { k -> cena.meta(k) } == null && "${s.pasta.name} $it" !in previasPedidas }
+            .toList()
+        for (u in urls) buscarPrevia(s, u, redeFundo)
+    }
+
+    /**
+     * Tira a foto da tela do caderno aberto (só o caderno, sem barra nem painéis) e a grava como
+     * a de [destino]; os cartões que levam a ele passam a mostrá-la.
+     */
+    private fun fotografar(destino: Destino.Caderno) {
+        if (canvas.sessaoAtual == null) return
+        val bmp = Fotografo.fotografar(canvas.camada, LADO_FOTO) ?: return
+        val m = miniaturasDestino
+        fundo.execute {
+            val jpeg = java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
+            bmp.recycle()
+            if (runCatching { m.gravar(destino, jpeg) }.isSuccess) {
+                principal.post { canvas.camada.miniaturaMudou(m.chave(destino)) }
+            }
+        }
+    }
+
+    /** Saindo do caderno (ou do app): a foto dele (é onde um link para ele abre) e a do lugar visitado. */
+    private fun fotografarSaida() {
+        if (idCaderno.isEmpty() || canvas.sessaoAtual == null) return
+        fotografar(Destino.Caderno(idCaderno))
+        fotografarLugarVisitado()
+    }
+
+    /** Refaz a foto do lugar aberto pelo último link, se a tela ainda estiver nele. */
+    private fun fotografarLugarVisitado() {
+        val d = lugarVisitado ?: return
+        val l = d.lugar ?: return
+        if (d.id != idCaderno || canvas.sessaoAtual == null) return
+        val a = canvas.lugarAtual()
+        if (abs(a.escala / l.escala - 1f) > 0.08f) return
+        val larguraMundo = canvas.width / (resources.displayMetrics.density * a.escala)
+        if (hypot(a.x - l.x, a.y - l.y) > larguraMundo * 0.08f) return
+        fotografar(d)
     }
 
     /** O endereço da web na área de transferência, se houver um (o campo já vem com ele). */
@@ -1005,6 +1275,8 @@ class MainActivity : ComponentActivity() {
     private fun terminarEscolha(ligar: Boolean) {
         val e = escolha ?: return
         val destino = Destino.Caderno(idCaderno, canvas.lugarAtual())
+        // O cartão já nasce com a foto do lugar (a tela está nele agora).
+        if (ligar) fotografar(destino)
         escolha = null
         escolhendoLugar = false
         atualizarVoltar()
@@ -1329,6 +1601,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         modoJogo.restaurar()
         salvarViewport()
+        fotografarSaida()
         sinc?.sincronizarAgora()
     }
 
@@ -1339,9 +1612,17 @@ class MainActivity : ComponentActivity() {
         sessaoArvore?.fechar()
         sinc?.fechar()
         fundo.shutdown()
+        rede.shutdownNow()
+        redeFundo.shutdownNow()
     }
 
     private companion object {
+        /** Lado maior da foto de um destino, em px. */
+        const val LADO_FOTO = 960
+
+        /** Quantos itens de uma pasta a espiada lista. */
+        const val ITENS_ESPIADA = 8
+
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 

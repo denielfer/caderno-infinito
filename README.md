@@ -64,7 +64,11 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
   - **Lugar dentro de um caderno:** depois de escolher o caderno, escolha **Um lugar dentro dele…**. Aparece uma faixa embaixo; vá até o lugar (pode trocar de caderno pela gaveta) e toque em **Ligar aqui**. O app volta para onde você estava e põe o cartão lá. O link abre naquele ponto, com aquele zoom.
   - **Pasta:** abre a gaveta com a pasta aberta.
   - **Endereço da web:** abre no navegador. Se a área de transferência tiver um endereço, ele já vem preenchido.
+- **Prévia da página:** ao inserir um endereço da web, o app lê o título, a descrição e a imagem da página (e o ícone do site) antes de pôr o cartão. Se a página tem imagem, o cartão entra **grande**, com a imagem em cima; senão, entra compacto, com o título da página e o ícone do site. Vídeos do YouTube mostram a miniatura e o título do vídeo; Vimeo, Spotify, TikTok, SoundCloud, X, Flickr e Dailymotion usam o oEmbed deles (miniatura, título e autor, ou o texto do post), e uma página sem imagem própria usa a miniatura do oEmbed que ela anunciar. Não há player dentro do caderno: tocar no cartão abre o app ou o navegador. **Inserir sem esperar** põe o cartão já, e ele ganha a prévia quando ela chegar. Sem internet, o cartão fica com o endereço, e o app tenta de novo na próxima vez que abrir o caderno. A imagem fica guardada no caderno: aparece sem internet e vai para a cópia no PC.
 - **Tocar com o dedo** no cartão abre o link. A caneta escreve por cima dele normalmente.
+- **Compartilhar → Meu caderno** no navegador (ou em qualquer app que compartilhe um texto com endereço) põe o cartão do link no caderno aberto, com a prévia.
+- **Foto do destino:** o cartão de um caderno ou de um lugar mostra, na caixa da esquerda, como o destino estava (com um selinho do tipo no canto). A foto do caderno é tirada ao sair dele (é onde o link abre); a de um lugar, ao fazer o link (**Ligar aqui**) e ao sair dele depois de chegar por um link, se a tela ainda estiver lá. As fotos ficam só no tablet (`filesDir/miniaturas`), não vão para o PC, e são refeitas conforme o uso; até a primeira, o cartão mostra o ícone.
+- **Espiar:** com a caneta **pairando 0,5 s** sobre um cartão, abre ao lado dele uma janelinha com o destino: a foto do caderno ou do lugar, o que tem dentro da pasta (até 8 itens), ou a imagem, o título e a descrição da página. Encostar a caneta ou tirá-la do cartão fecha.
 - O **Voltar** do Android volta ao caderno e ao lugar de onde o link foi seguido, um passo por vez.
 - O cartão mostra o nome atual do destino; renomear o caderno ou a pasta atualiza o cartão. Se o destino for para a Lixeira ou for apagado, o cartão fica cinza e não abre.
 - Como as imagens: segurar o dedo 0,5 s seleciona o cartão (mover, redimensionar, girar, apagar, duplicar), a borracha não apaga e o que vier depois fica por cima. Uma imagem por cima tapa o link; traços por cima não.
@@ -123,6 +127,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `Selecao`: as alças.
   - `Posicionamento`: onde e com que tamanho entram imagens, páginas de PDF e cartões de link.
   - `Destino`: o texto do destino de um link e `CartaoLink`, o que o cartão mostra.
+  - `PreviaWeb`: a prévia de uma página, gravada como `Meta`. `ExtratorPrevia`: lê título, descrição, imagem, ícone e o oEmbed anunciado do HTML, e sabe o oEmbed dos sites conhecidos.
   - `Arvore`: pastas e cadernos (mãe efetiva, ciclos, Lixeira) e `EdicaoArvore`, que gera as mudanças.
 - `dados/`: o formato em disco, também testado na JVM.
   - `Codec`: um registro em bytes.
@@ -131,6 +136,8 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `SessaoArvore`: o mesmo para a árvore.
   - `Anexos`: arquivos de imagem e PDF, endereçados pelo SHA-256.
   - `Importador`: traz imagens e PDFs de fora (seletor, câmera, colar, compartilhar).
+  - `BuscadorPrevia` (testado contra um servidor local): baixa a página (ou o oEmbed) de um link da web e guarda a imagem e o ícone nos anexos.
+  - `MiniaturasDestino`: as fotos dos destinos dos links internos, só no aparelho.
 - `sinc/`: a cópia no PC.
   - `PlanoSinc` (testado na JVM): o que mandar, baixar ou apagar.
   - `Sincronizador` (testado na JVM, contra um Hub de mentira): faz o plano, em blocos, com retomada.
@@ -140,7 +147,7 @@ Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esse
   - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
   - `CamadaTracos`: desenho por blocos com `RenderNode` e culling, cada camada com a opacidade dela, e as miniaturas do painel de camadas.
   - `Tinta`: conversão para o Jetpack Ink.
-  - `DesenhoLink`: o cartão de um link. `DesenhoVisor`: a faixa ‹ n / N › do visualizador de PDF.
+  - `DesenhoLink`: o cartão de um link (compacto ou grande, com a prévia). `CacheMiniaturas`: as imagens e ícones das prévias e as fotos dos destinos. `Fotografo`: a foto do caderno fora da tela (só a camada do caderno, sem a interface). `DesenhoVisor`: a faixa ‹ n / N › do visualizador de PDF.
   - `NivelImagem` (testado na JVM): que resolução carregar de cada imagem. `CacheImagens`: carrega em segundo plano (`BitmapRegionDecoder` e `PdfRenderer`) e descarta o que está longe.
 - `ui/`:
   - Barra em Compose, nas 3 posições (`BarraFerramentas`), e diálogo de ajustes.

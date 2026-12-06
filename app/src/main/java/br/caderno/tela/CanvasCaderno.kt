@@ -218,6 +218,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Solta o caderno aberto (ao trocar de caderno): até o próximo [conectar], a caneta não desenha. */
     fun desconectar() {
+        fecharEspiada()
         cancelarAnimacaoCamera()
         encerrarSelecao(voltarParaCaneta = false)
         sessao = null
@@ -409,6 +410,40 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     /** Toque rápido do dedo num link (sem seleção aberta). */
     var aoAbrirLink: (Link) -> Unit = {}
 
+    /**
+     * A caneta pairou [ESPIAR_MS] sobre um link: mostrar a espiada dele, com a caixa do cartão na
+     * tela (esq, topo, dir, base, nas coordenadas desta View). Null: fechar a espiada.
+     */
+    var aoEspiarLink: (Link?, RectF) -> Unit = { _, _ -> }
+    private var linkPairado: IdElemento? = null
+    private var espiando = false
+    private val abrirEspiada = Runnable {
+        val l = linkPairado?.let { editor?.cena?.elemento(it) as? Link }?.takeIf { it.visivel } ?: return@Runnable
+        val r = l.limitesMundo
+        espiando = true
+        aoEspiarLink(l, RectF(viewport.paraTelaX(r.esq), viewport.paraTelaY(r.topo), viewport.paraTelaX(r.dir), viewport.paraTelaY(r.base)))
+    }
+
+    /** Acompanha a caneta pairando: parada num link, abre a espiada; saindo dele, fecha. */
+    private fun acompanharEspiada(e: MotionEvent) {
+        val sai = e.actionMasked == MotionEvent.ACTION_HOVER_EXIT
+        val link = if (sai || selecao != null || gesto3.apertado) null
+        else editor?.cena?.linkEm(xMundo(e.x), yMundo(e.y))
+        if (link?.id == linkPairado) return
+        fecharEspiada()
+        linkPairado = link?.id
+        if (link != null) postDelayed(abrirEspiada, ESPIAR_MS)
+    }
+
+    fun fecharEspiada() {
+        removeCallbacks(abrirEspiada)
+        linkPairado = null
+        if (espiando) {
+            espiando = false
+            aoEspiarLink(null, RectF())
+        }
+    }
+
     /** O lugar que está na tela: o centro, no mundo, e o zoom (1 = 100%). */
     fun lugarAtual() = Destino.Lugar(xMundo(width / 2f), yMundo(height / 2f), viewport.escala / densidade)
 
@@ -477,11 +512,14 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         }
     }
 
-    /** Põe um cartão de link para [destino] no meio da tela, já selecionado. */
-    fun inserirLink(destino: Destino) {
+    /**
+     * Põe um cartão de link para [destino] no meio da tela, já selecionado; [grande]: o cartão
+     * alto, para a prévia de uma página com imagem.
+     */
+    fun inserirLink(destino: Destino, grande: Boolean = false) {
         val ed = editor ?: return
         if (!camadaAtivaEditavel()) return
-        val lugar = Posicionamento.link(areaVisivel(), viewport.escala / densidade)
+        val lugar = Posicionamento.link(areaVisivel(), viewport.escala / densidade, grande)
         val tr = lugar.transformacao
         val dono = ed.cena.paginaEm(tr.x(lugar.largura / 2f, lugar.altura / 2f), tr.y(lugar.largura / 2f, lugar.altura / 2f))
         val id = ed.adicionarLink(destino, lugar.largura, lugar.altura, tr, dono)
@@ -601,6 +639,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val sai = e.actionMasked == MotionEvent.ACTION_HOVER_EXIT
             cursorBorracha = if (!sai && usandoBorracha(tipo)) Ponto(e.x, e.y) else null
             sobreposicao.invalidate()
+            acompanharEspiada(e)
         }
         return true
     }
@@ -629,7 +668,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val agora = e.eventTime
         if (estado.ferramenta == Ferramenta.CANETA) preditor.record(e)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> aoEncostar(e, agora)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> { fecharEspiada(); aoEncostar(e, agora) }
             MotionEvent.ACTION_MOVE -> aoMover(e, agora)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> aoSoltar(e, agora)
             MotionEvent.ACTION_CANCEL -> cancelarTudo(e)
@@ -1692,6 +1731,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     companion object {
         /** Quanto o dedo fica parado sobre uma imagem para selecioná-la. */
         const val SEGURAR_DEDO_MS = 500L
+
+        /** Quanto a caneta fica pairando sobre um link para abrir a espiada. */
+        const val ESPIAR_MS = 500L
 
         /** Distância da alça de girar acima da caixa, em dp. */
         const val DIST_GIRO_DP = 30f

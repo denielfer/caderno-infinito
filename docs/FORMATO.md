@@ -105,6 +105,20 @@ entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, 
   - `web:<url>`: endereço http ou https.
 
   O cartão não guarda o nome do destino: o app mostra o nome atual da árvore, então renomear o caderno ou a pasta atualiza o cartão. Destino na Lixeira, apagado ou de um tipo que o app não conhece aparece como cartão cinza e não abre. Os ids são os mesmos da árvore (letras, dígitos, `-` e `_`). A borracha não apaga links; como nas imagens, seleciona-se e apaga.
+
+  **Prévia de um link da web:** o título, a descrição e a imagem da página são `Meta` do caderno, uma chave por campo, `web.<h>.<campo>`, onde `<h>` são os 16 primeiros dígitos hexadecimais (minúsculos) do SHA-256 do endereço como está no `destino` (sem o `web:`). Os cartões do mesmo endereço, e as cópias deles, usam a mesma prévia.
+
+  | Campo | Valor |
+  |---|---|
+  | `titulo` | Título da página (`og:title`, senão `<title>`); pode ser vazio. É gravado por último: sem ele, não há prévia. |
+  | `descricao` | `og:description` (ou a descrição comum), até 500 caracteres. |
+  | `site` | `og:site_name`. |
+  | `imagem` | Anexo com a imagem da página (`og:image`; no YouTube, a miniatura do vídeo). Vazio = sem imagem. |
+  | `icone` | Anexo com o ícone do site. Vazio = sem ícone. |
+
+  A imagem e o ícone ficam em `anexos/` como vieram (JPEG, PNG, WebP, GIF, ICO, BMP ou AVIF, reconhecidos pelos primeiros bytes), então o cartão aparece sem internet e vai junto para a cópia no PC. O tablet busca a prévia ao inserir o link (ou ao receber um endereço pelo Compartilhar) e, para os links que ainda não têm, ao abrir o caderno. Em alguns sites (YouTube, Vimeo, Spotify, TikTok, SoundCloud, X, Flickr, Dailymotion) ela vem do oEmbed do site, e uma página sem `og:image` pode ter a miniatura tirada do oEmbed que anuncia.
+
+  As fotos dos destinos dos links internos (como o caderno ou o lugar estava) **não fazem parte do formato**: ficam só no tablet, em `filesDir/miniaturas/<h>.jpg` (`<h>` = 16 dígitos hexadecimais do SHA-256 do destino codificado), e são refeitas com o uso. Um cartão com prévia e mais alto que largo/2,2 (o "cartão grande", 320 × 290 ao inserir) mostra a imagem em cima; os outros, na caixa da esquerda.
 - **Visualizador de PDF** (`CriaVisor`): mostra uma página do anexo por vez. O quadro ocupa (0, 0)–(largura, altura) nas coordenadas locais e tem o tamanho da 1ª página (1 ponto = 96/72 unidade). Cada página é encaixada nele sem distorcer e centrada. Logo abaixo, a 10 unidades, fica a faixa de navegação, com 56 de altura. O retângulo do elemento inclui a faixa. A lista guarda o tamanho de cada página em pontos, para o app (e o PC) saber onde cada página cai sem abrir o PDF. A página aberta é o `Meta` `visor.<id>.pagina` (a partir de 0; `<id>` como `<aparelho em hex>:<n>`). Fora do intervalo vale a mais próxima.
 - **Páginas donas** (`NaPagina`): diz a que página de visualizador um elemento pertence. É um registrador LWW por elemento, separado das props, então mover um elemento para dentro ou para fora de uma página grava um `NaPagina` novo. O elemento só aparece enquanto o visualizador existe, não está apagado e está naquela página, e o desenho dele é cortado na borda da página. Mover o visualizador grava um `Altera` para ele e para tudo o que é das páginas dele (também das fechadas). Apagar o visualizador não apaga os filhos: eles só deixam de aparecer. Como `Altera`, um `NaPagina` pode chegar antes do `Cria` do elemento ou do visualizador; a cena guarda e aplica quando ele chegar.
 - **Camadas** (`NaCamada`): diz em que camada um elemento está. É um registrador LWW por elemento, como o `NaPagina`, então levar uma seleção para outra camada grava um `NaCamada` novo para cada elemento. Quem não tem `NaCamada` está na camada **base** (id `base`), e é assim que os cadernos de antes das camadas continuam abrindo iguais. Como os outros, um `NaCamada` pode chegar antes do `Cria`; a cena guarda e aplica quando ele chegar.
