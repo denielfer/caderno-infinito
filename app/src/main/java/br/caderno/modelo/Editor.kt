@@ -267,6 +267,12 @@ class Editor(
                 val p = cena.paginaAtual(t)
                 if (p != 0) paginasAbertas += Registro.Meta(Visor.chavePagina(id), p.toString(), cena.novaVersao())
             }
+            if (t is Link) {
+                // A cópia mostra o destino do mesmo jeito.
+                cena.meta(ExibicaoLink.chave(t.id))?.takeIf { it.isNotEmpty() }?.let {
+                    paginasAbertas += Registro.Meta(ExibicaoLink.chave(id), it, cena.novaVersao())
+                }
+            }
             val camada = cena.camadaDe(t.id)
             if (camada != Camadas.BASE) registros += Registro.NaCamada(id, cena.novaVersao(), camada)
             val d = cena.dono(t.id) ?: return@forEachIndexed
@@ -277,6 +283,21 @@ class Editor(
         // A seleção nova: o que foi pedido (com os filhos das páginas abertas, que aparecem junto).
         return novos.filterIndexed { i, (_, id, _) -> originais[i].id in pedidos || cena.elemento(id)?.let(cena::naTela) == true }
             .map { it.second }
+    }
+
+    /**
+     * Troca como os cartões de link em [ids] mostram o destino ([modo] null: volta ao padrão dos
+     * Ajustes), num passo de desfazer. O que não é link fica de fora.
+     */
+    fun definirExibicao(ids: Collection<IdElemento>, modo: ExibicaoLink?) {
+        val novo = modo?.codigo.orEmpty()
+        val metas = ids.filter { cena.elemento(it) is Link }
+            .map { id -> ExibicaoLink.chave(id).let { k -> PassoMeta(k, cena.meta(k).orEmpty(), novo) } }
+            .filter { it.antes != it.depois }
+        if (metas.isEmpty()) return
+        fecharGrupo()
+        aplicarPassos(emptyList(), depois = true, metas = metas)
+        empilhar(Comando(emptyList(), metas))
     }
 
     fun definirMeta(chave: String, valor: String) {

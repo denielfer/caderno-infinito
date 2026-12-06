@@ -1,5 +1,6 @@
 package br.caderno.ui
 
+import br.caderno.modelo.ExibicaoLink
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -114,6 +115,7 @@ fun DialogoAjustes(estado: EstadoApp, acoes: AcoesCanvas, aoFechar: () -> Unit) 
                     ) {
                         SecaoEstiloInterface(estado = estado, tokens = tokens)
                         SecaoAparencia(estado = estado, tokens = tokens)
+                        SecaoCartoesLink(estado = estado, tokens = tokens)
                         SecaoPosicaoBarra(estado = estado, tokens = tokens)
                         SecaoCaneta(estado = estado, tokens = tokens)
                         val sinc = estado.sinc
@@ -523,6 +525,77 @@ private fun SecaoAparencia(estado: EstadoApp, tokens: TokensVisual) {
                 }
             }
         }
+    }
+}
+
+/** Como os cartões de link mostram o destino, quando o link não escolheu outro jeito ("Exibir"). */
+@Composable
+private fun SecaoCartoesLink(estado: EstadoApp, tokens: TokensVisual) {
+    Column {
+        TituloSecao(texto = "Cartões de link", tokens = tokens)
+        val formaContainer = RoundedCornerShape(tokens.raioPainel)
+        val formaOpcao = RoundedCornerShape((tokens.raioPainel - 4.dp).coerceAtLeast(4.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = formaContainer,
+            color = tokens.superficieCard,
+            border = BorderStroke(tokens.larguraBorda, tokens.borda),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (modo in ExibicaoLink.entries) {
+                    val selecionado = estado.exibicaoLinks == modo
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val corFundo by animateColorAsState(
+                        if (selecionado) tokens.containerAcento else Color.Transparent,
+                        label = "fundoExibicao${modo.name}",
+                    )
+                    val corBorda by animateColorAsState(
+                        if (selecionado) tokens.acento.copy(alpha = 0.55f) else Color.Transparent,
+                        label = "bordaExibicao${modo.name}",
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .escalaPressionado(interactionSource, 0.95f)
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clip(formaOpcao)
+                            .selectable(
+                                selected = selecionado,
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.RadioButton,
+                                onClick = { estado.escolherExibicaoLinks(modo) },
+                            ),
+                        shape = formaOpcao,
+                        color = corFundo,
+                        border = if (selecionado) BorderStroke(1.dp, corBorda) else null,
+                    ) {
+                        Box(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = modo.rotulo,
+                                fontSize = 13.sp,
+                                fontWeight = if (selecionado) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selecionado) tokens.sobreContainerAcento else tokens.textoSecundario,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            text = "Cada link pode mudar isso em Exibir, no menu da seleção.",
+            fontSize = 12.sp,
+            color = tokens.textoSecundario,
+            modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+        )
     }
 }
 

@@ -125,6 +125,39 @@ class LinkTest {
     }
 
     @Test
+    fun exibicaoDoLinkFicaNumaMetaQueSobreviveAoDesfazerEADuplicar() {
+        val alteracoes = ArrayList<Alteracao>()
+        val ed = Editor(Cena(Aux.DISP_A), gravar = {}, aoMudar = { alteracoes += it })
+        val l = linkEm(ed, 0f, 0f, Destino.Web("https://a.b"))
+        val traco = ed.adicionar(Aux.CANETA, Aux.linha(0f, 100f, y = 300f))
+        val chave = ExibicaoLink.chave(l)
+        assertEquals(l, ExibicaoLink.idDaChave(chave))
+        assertNull(ExibicaoLink.idDaChave("web.abc.titulo"))
+        assertEquals(ExibicaoLink.IMAGEM, ExibicaoLink.ler("imagem"))
+        assertNull(ExibicaoLink.ler(""))
+
+        alteracoes.clear()
+        // Só o link ganha a meta; o traço fica de fora.
+        ed.definirExibicao(listOf(l, traco), ExibicaoLink.DADOS)
+        assertEquals("dados", ed.cena.meta(chave))
+        assertNull(ed.cena.meta(ExibicaoLink.chave(traco)))
+        // A mudança redesenha o cartão.
+        assertEquals(listOf(l), alteracoes.map { it.id })
+        // Pedir o mesmo de novo não empilha nada.
+        ed.definirExibicao(listOf(l), ExibicaoLink.DADOS)
+        ed.desfazer()
+        assertTrue(ed.cena.meta(chave).isNullOrEmpty())
+        ed.refazer()
+        assertEquals("dados", ed.cena.meta(chave))
+        // A cópia leva o mesmo jeito de mostrar.
+        val (copia) = ed.duplicar(listOf(l), Afim.translacao(0f, 100f))
+        assertEquals("dados", ed.cena.meta(ExibicaoLink.chave(copia)))
+        // null volta ao padrão dos Ajustes.
+        ed.definirExibicao(listOf(l), null)
+        assertTrue(ed.cena.meta(chave).isNullOrEmpty())
+    }
+
+    @Test
     fun cartaoNovoTemTamanhoFixoNaTela() {
         val tela = Retangulo(0f, 0f, 1000f, 800f)
         val l1 = Posicionamento.link(tela, 1f)

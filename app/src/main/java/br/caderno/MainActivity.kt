@@ -48,6 +48,7 @@ import br.caderno.modelo.Afim
 import br.caderno.modelo.Arvore
 import br.caderno.modelo.CartaoLink
 import br.caderno.modelo.Destino
+import br.caderno.modelo.ExibicaoLink
 import br.caderno.modelo.Link
 import br.caderno.modelo.PreviaWeb
 import br.caderno.modelo.NivelDetalhe
@@ -72,6 +73,8 @@ import br.caderno.ui.AcoesArvore
 import br.caderno.ui.AcoesCanvas
 import br.caderno.ui.AcoesDialogoLink
 import br.caderno.ui.DialogoLink
+import br.caderno.ui.DialogoExibicaoLink
+import br.caderno.ui.EscolhaExibicao
 import br.caderno.ui.Espiada
 import br.caderno.ui.EspiadaLink
 import br.caderno.ui.EstadoEspiada
@@ -288,7 +291,9 @@ class MainActivity : ComponentActivity() {
             val cena = canvas.sessaoAtual?.editor?.cena
             val c = CartaoLink.de(link.destino, arvore) { cena?.meta(it) }
             val d = Destino.ler(link.destino) as? Destino.Caderno
-            if (c.valido && d != null && miniaturasDestino.existe(d)) c.copy(miniatura = miniaturasDestino.chave(d)) else c
+            val exibicao = ExibicaoLink.ler(cena?.meta(ExibicaoLink.chave(link.id))) ?: estado.exibicaoLinks
+            val miniatura = if (c.valido && d != null && miniaturasDestino.existe(d)) miniaturasDestino.chave(d) else c.miniatura
+            c.copy(miniatura = miniatura, exibicao = exibicao)
         }
         estadoCamadas = EstadoCamadas(prefs.getBoolean("camadas_recolhido", false))
         canvas.aoMudarCamadas = { atualizarCamadas() }
@@ -301,6 +306,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         canvas.aoEscolherCamadaDaSelecao = { estadoCamadas.escolhendoParaSelecao = true }
+        canvas.aoEscolherExibicaoDaSelecao = { ids ->
+            val cena = canvas.sessaoAtual?.editor?.cena
+            val valores = ids.map { cena?.meta(ExibicaoLink.chave(it)).orEmpty() }
+            if (ids.isNotEmpty()) estado.escolhaExibicao = EscolhaExibicao(
+                ids = ids,
+                atual = valores.distinct().singleOrNull()?.let { ExibicaoLink.ler(it) },
+                todosNoPadrao = valores.all { it.isEmpty() },
+            )
+        }
         canvas.aoMudarHistorico = {
             estado.podeDesfazer = canvas.podeDesfazer
             estado.podeRefazer = canvas.podeRefazer
@@ -413,6 +427,17 @@ class MainActivity : ComponentActivity() {
                             aoCancelar = { estado.escolhaPagina = null },
                         )
                     }
+                    estado.escolhaExibicao?.let { e ->
+                        DialogoExibicaoLink(
+                            escolha = e,
+                            padrao = estado.exibicaoLinks,
+                            aoEscolher = { modo ->
+                                estado.escolhaExibicao = null
+                                canvas.definirExibicao(e.ids, modo)
+                            },
+                            aoCancelar = { estado.escolhaExibicao = null },
+                        )
+                    }
                 }
             }
         }
@@ -498,6 +523,7 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch { snapshotFlow { estado.layoutBarra }.collect { aplicarLayout(it) } }
         lifecycleScope.launch { snapshotFlow { estado.ferramenta }.collect { canvas.ferramentaMudou() } }
+        lifecycleScope.launch { snapshotFlow { estado.exibicaoLinks }.collect { canvas.camada.invalidarLinks() } }
         lifecycleScope.launch { snapshotFlow { estado.posicaoFlutuante }.collect { posicionarFlutuante() } }
         lifecycleScope.launch { snapshotFlow { estado.estiloVisual to estado.modoTema }.collect { sincronizarTema() } }
         lifecycleScope.launch {
@@ -1164,7 +1190,7 @@ class MainActivity : ComponentActivity() {
                 if (linkEsperandoPrevia != url) return@buscarPrevia // inseriu sem esperar ou cancelou
                 linkEsperandoPrevia = null
                 estado.passoLink = null
-                if (canvas.sessaoAtual === s) canvas.inserirLink(Destino.Web(url), grande = previa?.imagem != null)
+                if (canvas.sessaoAtual === s) canvas.inserirLink(Destino.Web(url), grande = previa?.imagem != null && estado.exibicaoLinks != ExibicaoLink.DADOS)
             }
         }
 
