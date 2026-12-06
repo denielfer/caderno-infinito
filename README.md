@@ -175,7 +175,6 @@ Para usar no tablet, instale a **release** (R8 + perfil de base, assinada com a 
 ```powershell
 .\gradlew.bat assembleRelease
 adb install -r app\build\outputs\apk\release\app-release.apk
-eleasepp-release.apk
 adb shell cmd package compile -m speed -f br.caderno
 ```
 
