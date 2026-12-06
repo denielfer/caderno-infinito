@@ -33,7 +33,9 @@ import kotlin.math.min
  * destacada ao soltar o botão; descer a ponta para baixo do anel abre a roda. Pelo toque
  * ([abrirPeloToque]): tocar numa cor escolhe e fecha; o botãozinho embaixo abre a roda.
  * Com a roda aberta: encostar nela escolhe a cor ao vivo; arrastar da roda (ou da amostra)
- * até um espaço do anel substitui aquela cor rápida. Tocar fora fecha tudo.
+ * até um espaço do anel substitui aquela cor rápida. Tocar fora fecha tudo; com a roda
+ * aberta, fica com a cor da amostra se ela foi mexida e ainda não tinha sido escolhida
+ * (assim dá para usar uma cor da roda sem pô-la no anel).
  *
  * Sub-cores: a ponta pairando (ou o dedo encostado) [ESPERA_SUB_MS] parada numa cor do anel
  * escurece o resto e mostra os tons dela num arco ([TonsDeCor], [GeometriaSubCores]) e um ✕.
@@ -94,6 +96,9 @@ class AnelDeCoresView(context: Context) : View(context) {
     private var matizCarregado = 0f
     private var saturacaoCarregada = 0f
     private val corEditada get() = GeometriaAnel.hsvParaArgb(matiz, saturacao, brilho)
+
+    /** A cor da roda foi mexida depois da última escolha: tocar fora fica com ela. */
+    private var rodaPendente = false
 
     private var gesto = Gesto.NENHUM
     private var idPonteiro = -1
@@ -287,6 +292,7 @@ class AnelDeCoresView(context: Context) : View(context) {
         matiz = hsv[0]
         saturacao = hsv[1]
         brilho = hsv[2]
+        rodaPendente = false
         progressoAbertura = 0f
         progressoRoda = 1f
         progressoSub = 1f
@@ -593,12 +599,13 @@ class AnelDeCoresView(context: Context) : View(context) {
                 Gesto.RODA
             }
             comRoda && geo.naFaixa(centro, x, y, folgaRoda) -> {
-                brilho = geo.brilhoNaFaixa(centro, y)
+                ajustarBrilho(y)
                 Gesto.FAIXA
             }
             !comRoda && geo.noBotaoRoda(centro, x, y) -> Gesto.BOTAO_RODA
             geo.dentroDoAnel(centro, x, y) || (comRoda && geo.painelRoda(centro).contem(x, y)) -> Gesto.NENHUM
             else -> {
+                if (comRoda && rodaPendente) escolher(corEditada)
                 fechar()
                 Gesto.IGNORADO
             }
@@ -616,7 +623,7 @@ class AnelDeCoresView(context: Context) : View(context) {
             }
             Gesto.AMOSTRA -> destaque = geo.espacoNoPonto(centro, x, y)
             Gesto.SUB -> sub?.let { moverNaSub(it, x, y) }
-            Gesto.FAIXA -> brilho = geo.brilhoNaFaixa(centro, y)
+            Gesto.FAIXA -> ajustarBrilho(y)
             Gesto.RODA -> if (geo.naRoda(centro, x, y, folgaRoda)) {
                 if (dentroDaRoda) {
                     rastro.adicionar(t, x, y)
@@ -680,6 +687,12 @@ class AnelDeCoresView(context: Context) : View(context) {
         val hs = geo.matizSaturacao(centro, x, y)
         matiz = hs[0]
         saturacao = hs[1]
+        rodaPendente = true
+    }
+
+    private fun ajustarBrilho(y: Float) {
+        brilho = geo.brilhoNaFaixa(centro, y)
+        rodaPendente = true
     }
 
     /** Fim do arrasto com a cor carregada: sobre um espaço do anel, substitui; fora, não muda nada. */
@@ -692,6 +705,7 @@ class AnelDeCoresView(context: Context) : View(context) {
     }
 
     private fun escolher(cor: Int) {
+        rodaPendente = false
         corAtual = cor
         aoEscolherCor(cor or OPACO)
     }
