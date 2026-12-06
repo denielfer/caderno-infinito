@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -74,6 +75,9 @@ sealed class PassoLink {
 
     /** Digitar o endereço da web ([inicial] vem da área de transferência, se tiver um). */
     data class Endereco(val inicial: String) : PassoLink()
+
+    /** Buscando a prévia de [url] (título e imagem da página) antes de pôr o cartão. */
+    data class Buscando(val url: String, val host: String) : PassoLink()
 }
 
 /** O que os diálogos de link pedem de volta. */
@@ -83,6 +87,8 @@ interface AcoesDialogoLink {
     fun linkCaderno(id: String)
     fun escolherLugar(id: String)
     fun linkWeb(url: String)
+    /** Não esperar a prévia: o cartão entra já (e ganha a prévia quando ela chegar). */
+    fun inserirSemPrevia(url: String)
     fun cancelar()
 }
 
@@ -116,6 +122,7 @@ fun DialogoLink(passo: PassoLink, acoes: AcoesDialogoLink) {
                         is PassoLink.Escolher -> ConteudoEscolherDestino(p.itens, acoes)
                         is PassoLink.CadernoOuLugar -> ConteudoCadernoOuLugar(p, acoes)
                         is PassoLink.Endereco -> ConteudoEndereco(p.inicial, acoes)
+                        is PassoLink.Buscando -> ConteudoBuscando(p, acoes)
                     }
                 }
             }
@@ -259,6 +266,35 @@ private fun ConteudoEndereco(inicial: String, acoes: AcoesDialogoLink) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 4.dp),
         )
+    }
+}
+
+@Composable
+private fun ConteudoBuscando(p: PassoLink.Buscando, acoes: AcoesDialogoLink) {
+    val tokens = LocalTokensVisual.current
+    MolduraConteudoLink(
+        icone = { IconeWeb(Modifier.size(22.dp)) },
+        titulo = "Buscando a prévia",
+        subtitulo = p.host,
+        aoCancelar = acoes::cancelar,
+        confirmar = {
+            TextButton(onClick = { acoes.inserirSemPrevia(p.url) }) {
+                Text("Inserir sem esperar", color = tokens.acento, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(start = 4.dp),
+        ) {
+            CircularProgressIndicator(Modifier.size(20.dp), color = tokens.acento, strokeWidth = 2.dp)
+            Text(
+                "Lendo o título e a imagem da página…",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textoSecundario,
+            )
+        }
     }
 }
 

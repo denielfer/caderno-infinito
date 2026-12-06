@@ -35,13 +35,18 @@ object Posicionamento {
     const val LINK_LARGURA = 300f
     const val LINK_ALTURA = 64f
 
+    /** Tamanho de um cartão de link com a prévia de uma página (imagem em cima), na tela (dp). */
+    const val LINK_GRANDE_LARGURA = 320f
+    const val LINK_GRANDE_ALTURA = 290f
+
     /**
      * Cartão de link no centro de [visivel], com [LINK_LARGURA] x [LINK_ALTURA] na tela no [zoom]
-     * atual (1 = 100%), reduzido se passar de [FRACAO_TELA] da área visível.
+     * atual (1 = 100%), ou [LINK_GRANDE_LARGURA] x [LINK_GRANDE_ALTURA] se [grande], reduzido se
+     * passar de [FRACAO_TELA] da área visível.
      */
-    fun link(visivel: Retangulo, zoom: Float): Lugar {
-        var l = LINK_LARGURA / zoom
-        var a = LINK_ALTURA / zoom
+    fun link(visivel: Retangulo, zoom: Float, grande: Boolean = false): Lugar {
+        var l = (if (grande) LINK_GRANDE_LARGURA else LINK_LARGURA) / zoom
+        var a = (if (grande) LINK_GRANDE_ALTURA else LINK_ALTURA) / zoom
         val f = minOf(1f, visivel.largura * FRACAO_TELA / l, visivel.altura * FRACAO_TELA / a)
         l *= f; a *= f
         return Lugar(l, a, Afim.translacao(visivel.centroX - l / 2f, visivel.centroY - a / 2f))

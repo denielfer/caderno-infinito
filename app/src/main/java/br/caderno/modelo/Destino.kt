@@ -69,6 +69,15 @@ sealed class Destino {
             return if (depois.isEmpty() || depois.startsWith("/")) null else url
         }
 
+        /**
+         * O primeiro endereço http ou https de um texto compartilhado (o navegador costuma mandar
+         * "título da página https://..."), sem a pontuação colada no fim; null se não houver.
+         */
+        fun enderecoNoTexto(texto: String): String? {
+            val m = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE).find(texto) ?: return null
+            return normalizarUrl(m.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '»'))
+        }
+
         private fun idValido(id: String) = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
         private fun num(v: Float) = String.format(Locale.ROOT, "%.2f", v).trimEnd('0').trimEnd('.')
@@ -82,14 +91,24 @@ data class CartaoLink(
     val subtitulo: String,
     /** O destino ainda existe e pode ser aberto. */
     val valido: Boolean,
+    /** A prévia da página (só em links da web, depois de buscada). */
+    val previa: PreviaWeb? = null,
+    /** Chave da foto do destino de um link interno, para a caixa da esquerda; null = o ícone. */
+    val miniatura: String? = null,
+    /** Como mostrar o destino quando há imagem: a imagem e os dados, só a imagem ou só os dados. */
+    val exibicao: ExibicaoLink = ExibicaoLink.AMBOS,
 ) {
     enum class Icone { CADERNO, LUGAR, PASTA, WEB, QUEBRADO }
 
     companion object {
-        /** O cartão de [destino] (texto gravado) segundo a [arvore] atual. */
-        fun de(destino: String, arvore: Arvore): CartaoLink {
+        /**
+         * O cartão de [destino] (texto gravado) segundo a [arvore] atual; [meta] são os valores do
+         * caderno, de onde vem a prévia de um link da web ([PreviaWeb]).
+         */
+        fun de(destino: String, arvore: Arvore?, meta: (String) -> String? = { null }): CartaoLink {
             return when (val d = Destino.ler(destino)) {
                 is Destino.Caderno -> {
+                    if (arvore == null) return CartaoLink(Icone.CADERNO, "…", "", true)
                     val no = arvore.no(d.id)?.takeIf { it.tipo == TipoNo.CADERNO }
                     val icone = if (d.lugar != null) Icone.LUGAR else Icone.CADERNO
                     when {
@@ -100,6 +119,7 @@ data class CartaoLink(
                     }
                 }
                 is Destino.Pasta -> {
+                    if (arvore == null) return CartaoLink(Icone.PASTA, "…", "", true)
                     val no = arvore.no(d.id)?.takeIf { it.tipo == TipoNo.PASTA }
                     when {
                         no == null -> CartaoLink(Icone.QUEBRADO, "Pasta apagada", "o link não abre mais", false)
@@ -110,7 +130,11 @@ data class CartaoLink(
                 is Destino.Web -> {
                     val semEsquema = d.url.substringAfter("://")
                     val host = semEsquema.substringBefore('/').substringBefore('?').substringBefore('#').removePrefix("www.")
-                    CartaoLink(Icone.WEB, host, semEsquema, true)
+                    val previa = PreviaWeb.ler(d.url, meta)
+                    when {
+                        previa == null -> CartaoLink(Icone.WEB, host, semEsquema, true)
+                        else -> CartaoLink(Icone.WEB, previa.titulo.ifBlank { host }, host, true, previa)
+                    }
                 }
                 null -> CartaoLink(Icone.QUEBRADO, "Link desconhecido", "feito numa versão mais nova do app", false)
             }

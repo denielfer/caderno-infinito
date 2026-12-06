@@ -52,6 +52,7 @@ import br.caderno.modelo.NovaImagem
 import br.caderno.modelo.Destino
 import br.caderno.modelo.Dono
 import br.caderno.modelo.Link
+import br.caderno.modelo.ExibicaoLink
 import br.caderno.modelo.Visor
 import br.caderno.modelo.ZonaVisor
 import br.caderno.modelo.Posicionamento
@@ -65,6 +66,7 @@ import br.caderno.ui.Fundo
 import br.caderno.ui.ModoBorracha
 import br.caderno.ui.PapelFundo
 import br.caderno.ui.TokensVisual
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -119,6 +121,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** O botão "Camada" do menu da seleção foi tocado: escolher para onde levar a seleção. */
     var aoEscolherCamadaDaSelecao: () -> Unit = {}
+
+    /** "Exibir" no menu da seleção: escolher como os links selecionados (ids) mostram o destino. */
+    var aoEscolherExibicaoDaSelecao: (List<IdElemento>) -> Unit = {}
 
     // --- Gesto em andamento ---
     private enum class Acao { NENHUMA, TRACO, BORRACHA, LACO, ALCA, ENGOLIR }
@@ -218,6 +223,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Solta o caderno aberto (ao trocar de caderno): até o próximo [conectar], a caneta não desenha. */
     fun desconectar() {
+        fecharEspiada()
         cancelarAnimacaoCamera()
         encerrarSelecao(voltarParaCaneta = false)
         sessao = null
@@ -406,8 +412,59 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     /** O caderno aberto agora (para quem importa em segundo plano conferir que ainda é o mesmo). */
     val sessaoAtual: SessaoCaderno? get() = sessao
 
+    /** Troca como os links [ids] mostram o destino (null: o padrão dos Ajustes), num passo de desfazer. */
+    fun definirExibicao(ids: List<IdElemento>, modo: ExibicaoLink?) {
+        editor?.definirExibicao(ids, modo)
+        sobreposicao.invalidate()
+    }
+
     /** Toque rápido do dedo num link (sem seleção aberta). */
     var aoAbrirLink: (Link) -> Unit = {}
+
+    /**
+     * A caneta pairou [ESPIAR_MS] sobre um link: mostrar a espiada dele, com a caixa do cartão na
+     * tela (esq, topo, dir, base, nas coordenadas desta View). Null: fechar a espiada.
+     */
+    var aoEspiarLink: (Link?, RectF) -> Unit = { _, _ -> }
+    private var linkPairado: IdElemento? = null
+    private var espiando = false
+    private val abrirEspiada = Runnable {
+        val l = linkPairado?.let { editor?.cena?.elemento(it) as? Link }?.takeIf { it.visivel } ?: return@Runnable
+        val r = l.limitesMundo
+        espiando = true
+        aoEspiarLink(l, RectF(viewport.paraTelaX(r.esq), viewport.paraTelaY(r.topo), viewport.paraTelaX(r.dir), viewport.paraTelaY(r.base)))
+    }
+
+    /** Acompanha a caneta pairando: parada num link, abre a espiada; saindo dele, fecha. */
+    private fun acompanharEspiada(e: MotionEvent) {
+        val sai = e.actionMasked == MotionEvent.ACTION_HOVER_EXIT
+        val link = if (sai || selecao != null || gesto3.apertado) null
+        else editor?.cena?.linkEm(xMundo(e.x), yMundo(e.y))
+        if (link?.id == linkPairado) return
+        fecharEspiada()
+        linkPairado = link?.id
+        if (link != null) postDelayed(abrirEspiada, ESPIAR_MS)
+    }
+
+    fun fecharEspiada() {
+        removeCallbacks(abrirEspiada)
+        linkPairado = null
+        if (espiando) {
+            espiando = false
+            aoEspiarLink(null, RectF())
+        }
+    }
+
+    /** A caixa do link [id] na tela (coordenadas desta View); null se ele não existe mais. */
+    fun caixaDoLink(id: IdElemento): RectF? {
+        val l = editor?.cena?.elemento(id) as? Link ?: return null
+        if (!l.visivel) return null
+        val r = l.limitesMundo
+        return RectF(viewport.paraTelaX(r.esq), viewport.paraTelaY(r.topo), viewport.paraTelaX(r.dir), viewport.paraTelaY(r.base))
+    }
+
+    /** Quantos pixels da tela vale uma unidade do mundo agora. */
+    val escalaTela: Float get() = viewport.escala
 
     /** O lugar que está na tela: o centro, no mundo, e o zoom (1 = 100%). */
     fun lugarAtual() = Destino.Lugar(xMundo(width / 2f), yMundo(height / 2f), viewport.escala / densidade)
@@ -477,11 +534,14 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         }
     }
 
-    /** Põe um cartão de link para [destino] no meio da tela, já selecionado. */
-    fun inserirLink(destino: Destino) {
+    /**
+     * Põe um cartão de link para [destino] no meio da tela, já selecionado; [grande]: o cartão
+     * alto, para a prévia de uma página com imagem.
+     */
+    fun inserirLink(destino: Destino, grande: Boolean = false) {
         val ed = editor ?: return
         if (!camadaAtivaEditavel()) return
-        val lugar = Posicionamento.link(areaVisivel(), viewport.escala / densidade)
+        val lugar = Posicionamento.link(areaVisivel(), viewport.escala / densidade, grande)
         val tr = lugar.transformacao
         val dono = ed.cena.paginaEm(tr.x(lugar.largura / 2f, lugar.altura / 2f), tr.y(lugar.largura / 2f, lugar.altura / 2f))
         val id = ed.adicionarLink(destino, lugar.largura, lugar.altura, tr, dono)
@@ -601,6 +661,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val sai = e.actionMasked == MotionEvent.ACTION_HOVER_EXIT
             cursorBorracha = if (!sai && usandoBorracha(tipo)) Ponto(e.x, e.y) else null
             sobreposicao.invalidate()
+            acompanharEspiada(e)
         }
         return true
     }
@@ -629,7 +690,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val agora = e.eventTime
         if (estado.ferramenta == Ferramenta.CANETA) preditor.record(e)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> aoEncostar(e, agora)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> { fecharEspiada(); aoEncostar(e, agora) }
             MotionEvent.ACTION_MOVE -> aoMover(e, agora)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> aoSoltar(e, agora)
             MotionEvent.ACTION_CANCEL -> cancelarTudo(e)
@@ -698,6 +759,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 return true
             }
             BotaoSelecao.CAMADA -> { aoEscolherCamadaDaSelecao(); return true }
+            BotaoSelecao.EXIBIR -> {
+                val c = editor?.cena
+                aoEscolherExibicaoDaSelecao(sel.ids.filter { c?.elemento(it) is Link })
+                return true
+            }
             null -> Unit
         }
         val tol = 22f * densidade / viewport.escala
@@ -1288,7 +1354,14 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ desenho por cima
 
-    private enum class BotaoSelecao(val rotulo: String) { APAGAR("Apagar"), DUPLICAR("Duplicar"), COR("Cor"), CAMADA("Camada") }
+    private enum class BotaoSelecao(val rotulo: String) { APAGAR("Apagar"), DUPLICAR("Duplicar"), COR("Cor"), CAMADA("Camada"), EXIBIR("Exibir") }
+
+    /** Os botões do menu da seleção: "Exibir" só quando há link selecionado. */
+    private fun botoesMenu(): List<BotaoSelecao> {
+        val c = editor?.cena
+        val temLink = selecao?.ids?.any { c?.elemento(it) is Link } == true
+        return BotaoSelecao.entries.filter { it != BotaoSelecao.EXIBIR || temLink }
+    }
 
     /** Cursor da borracha, laço sendo desenhado, seleção com alças e menu. */
     private inner class Sobreposicao(context: Context) : View(context) {
@@ -1555,6 +1628,25 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             desenharTracejado(canvas, 4)
 
             val raio = 7.5f * densidade
+            if (sel.lados) {
+                // Meio de cada lado: uma pílula ao longo do lado (estica só na largura ou só na altura).
+                // Num lado curto na tela ela some, para não brigar com os cantos.
+                val m = sel.meiosDosLados(tr)
+                val comp = 9f * densidade
+                val esp = 4.5f * densidade
+                for (j in 0 until 4) {
+                    val ax = viewport.paraTelaX(k[2 * j]); val ay = viewport.paraTelaY(k[2 * j + 1])
+                    val bx = viewport.paraTelaX(k[2 * ((j + 1) % 4)]); val by = viewport.paraTelaY(k[2 * ((j + 1) % 4) + 1])
+                    if (hypot(bx - ax, by - ay) < 56f * densidade) continue
+                    val x = viewport.paraTelaX(m[2 * j]); val y = viewport.paraTelaY(m[2 * j + 1])
+                    canvas.save()
+                    canvas.rotate(Math.toDegrees(atan2(by - ay, bx - ax).toDouble()).toFloat(), x, y)
+                    rectGiro.set(x - comp, y - esp, x + comp, y + esp)
+                    canvas.drawRoundRect(rectGiro, esp, esp, preenchAlcaSombra)
+                    canvas.drawRoundRect(rectGiro, esp, esp, bordaAlca)
+                    canvas.restore()
+                }
+            }
             for (j in 0 until 4) {
                 val x = viewport.paraTelaX(k[2 * j]); val y = viewport.paraTelaY(k[2 * j + 1])
                 canvas.drawCircle(x, y, raio, preenchAlcaSombra)
@@ -1589,7 +1681,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val larguraBotao = 96f * densidade
             val altura = 44f * densidade
             val margem = 16f * densidade
-            val total = larguraBotao * BotaoSelecao.entries.size
+            val lista = botoesMenu()
+            botoes.clear()
+            val total = larguraBotao * lista.size
             var y0 = base + margem
             if (y0 + altura > height) y0 = topo - margem - altura
             y0 = y0.coerceIn(0f, max(0f, height - altura))
@@ -1606,7 +1700,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             canvas.drawRoundRect(fundo, raioPilula, raioPilula, fundoMenuSombra)
             canvas.drawRoundRect(fundo, raioPilula, raioPilula, bordaMenu)
 
-            for (j in 1 until BotaoSelecao.entries.size) {
+            for (j in 1 until lista.size) {
                 val xDiv = x0 + j * larguraBotao
                 canvas.drawLine(xDiv, y0 + 10f * densidade, xDiv, y0 + altura - 10f * densidade, divisorMenu)
             }
@@ -1614,7 +1708,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val tamIcone = 14f * densidade
             val espaco = 6f * densidade
             val fm = textoBotao.fontMetrics
-            for ((j, b) in BotaoSelecao.entries.withIndex()) {
+            for ((j, b) in lista.withIndex()) {
                 val r = RectF(x0 + j * larguraBotao, y0, x0 + (j + 1) * larguraBotao, y0 + altura)
                 botoes[b] = r
                 val corItem = if (b == BotaoSelecao.APAGAR) corPerigo else corTexto
@@ -1649,6 +1743,22 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                     rectAux.set(cx - lado / 2f + desl, cy - lado / 2f + desl, cx + lado / 2f + desl, cy + lado / 2f + desl)
                     canvas.drawRoundRect(rectAux, rc, rc, fundoMenuSemSombra)
                     canvas.drawRoundRect(rectAux, rc, rc, iconeBotao)
+                }
+                BotaoSelecao.EXIBIR -> {
+                    // Um cartão com uma paisagem (imagem) em cima e uma linha (dados) embaixo.
+                    iconeBotao.color = corItem
+                    val w = 7f * d
+                    val h = 6f * d
+                    rectAux.set(cx - w, cy - h, cx + w, cy + h)
+                    canvas.drawRoundRect(rectAux, 1.8f * d, 1.8f * d, iconeBotao)
+                    caminhoAux.reset()
+                    caminhoAux.moveTo(cx - w + 2f * d, cy + 0.5f * d)
+                    caminhoAux.lineTo(cx - 1.5f * d, cy - 3.5f * d)
+                    caminhoAux.lineTo(cx + 1f * d, cy - 1f * d)
+                    caminhoAux.lineTo(cx + 2.5f * d, cy - 2.5f * d)
+                    caminhoAux.lineTo(cx + w - 2f * d, cy + 0.5f * d)
+                    canvas.drawPath(caminhoAux, iconeBotao)
+                    canvas.drawLine(cx - w + 2.5f * d, cy + 3.3f * d, cx + 2f * d, cy + 3.3f * d, iconeBotao)
                 }
                 BotaoSelecao.CAMADA -> {
                     // Duas folhas em losango, uma sobre a outra.
@@ -1692,6 +1802,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     companion object {
         /** Quanto o dedo fica parado sobre uma imagem para selecioná-la. */
         const val SEGURAR_DEDO_MS = 500L
+
+        /** Quanto a caneta fica pairando sobre um link para abrir a espiada. */
+        const val ESPIAR_MS = 500L
 
         /** Distância da alça de girar acima da caixa, em dp. */
         const val DIST_GIRO_DP = 30f

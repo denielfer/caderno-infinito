@@ -26,6 +26,7 @@ import br.caderno.modelo.IdElemento
 import br.caderno.modelo.Imagem
 import br.caderno.modelo.Visor
 import br.caderno.modelo.Link
+import br.caderno.dados.MiniaturasDestino
 import br.caderno.modelo.CartaoLink
 import br.caderno.modelo.NivelDetalhe
 import br.caderno.modelo.OrdemRegravacao
@@ -78,11 +79,23 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     /** A árvore mudou (renomear, mover para a Lixeira...): regrava os blocos que têm links. */
     fun invalidarLinks() {
         val c = cena ?: return
-        for (el in c.todos) if (el is Link && el.visivel) invalidarArea(el.limitesMundo, c.camadaDe(el.id))
+        for (el in c.links) if (el.visivel) invalidarArea(el.limitesMundo, c.camadaDe(el.id))
     }
 
     /** Bitmaps das imagens do caderno aberto; cada sessão tem o seu. */
     private var imagens = CacheImagens(null, {}, {})
+
+    /** Imagens e ícones das prévias dos links da web do caderno aberto e fotos dos destinos. */
+    private var miniaturas = CacheMiniaturas(null) {}
+
+    /** Onde estão as fotos dos destinos dos links internos (definir antes de [definirCena]). */
+    var miniaturasDestino: MiniaturasDestino? = null
+
+    /** A foto de [chave] mudou: os cartões que a mostram são redesenhados. */
+    fun miniaturaMudou(chave: String) {
+        miniaturas.esquecer(chave)
+        invalidarLinks()
+    }
 
     /** O pedaço de uma camada num bloco, gravado numa lista de desenho. */
     private class No(val node: RenderNode) {
@@ -182,6 +195,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
 
     fun fechar() {
         imagens.fechar()
+        miniaturas.fechar()
         descartarImagens()
         trabalhador.shutdown()
     }
@@ -224,6 +238,14 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             },
             aoDescartar = { id -> c?.elemento(id)?.let { descartarArea(it.limitesMundo) } },
         )
+        miniaturas.fechar()
+        val destinos = miniaturasDestino
+        miniaturas = CacheMiniaturas({ k -> destinos?.arquivo(k) ?: anexos?.arquivo(k) }) {
+            invalidarLinks()
+            aoChegarImagem()
+        }
+        val m = miniaturas
+        desenhoLink.miniatura = { m.obter(it) }
         ocultos.clear()
         abertoEmNs = if (c != null) System.nanoTime() else 0L
         paginasVisor.clear()
@@ -351,7 +373,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 canvas.concat(tmp)
                 when (el) {
                     is Imagem -> imagens.desenhar(canvas, el)
-                    is Link -> desenhoLink.desenhar(canvas, el, cartaoDe(el))
+                    is Link -> desenhoLink.desenhar(canvas, el, cartaoDe(el), proporcaoDe(tmp))
                     is Visor -> desenharVisorLocal(canvas, el)
                     else -> Unit
                 }
@@ -389,7 +411,17 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         desenhoVisor.desenharFaixa(canvas, v, p)
     }
 
-    private fun matrizDe(el: Elemento) {
+    private val valoresMatriz = FloatArray(9)
+
+    /** Quanto [m] estica na largura em relação à altura (1: igual nos dois eixos). */
+    private fun proporcaoDe(m: Matrix): Float {
+        m.getValues(valoresMatriz)
+        val sx = kotlin.math.hypot(valoresMatriz[Matrix.MSCALE_X], valoresMatriz[Matrix.MSKEW_Y])
+        val sy = kotlin.math.hypot(valoresMatriz[Matrix.MSKEW_X], valoresMatriz[Matrix.MSCALE_Y])
+        return if (sy > 0f) sx / sy else 1f
+    }
+
+        private fun matrizDe(el: Elemento) {
         val tr = el.props.transformacao
         tmp.setValues(floatArrayOf(tr.a, tr.c, tr.e, tr.b, tr.d, tr.f, 0f, 0f, 1f))
     }
@@ -895,7 +927,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 matrizDe(el)
                 canvas.save()
                 canvas.concat(tmp)
-                desenhoLink.desenhar(canvas, el, cartaoDe(el))
+                desenhoLink.desenhar(canvas, el, cartaoDe(el), proporcaoDe(tmp))
                 canvas.restore()
                 return
             }
