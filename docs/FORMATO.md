@@ -185,8 +185,9 @@ Como nenhum arquivo tem dois escritores, sincronizar é só **copiar os arquivos
 
 ### O que foi decidido
 
+- **Sincronização opcional (100% offline por padrão):** o tablet funciona sem nenhum servidor; a cópia no PC só entra em ação se o usuário parear manualmente em **Ajustes → Cópia no PC**.
 - **O PC é uma cópia de segurança.** Só o tablet escreve; o PC guarda. Um tablet novo (ou o app reinstalado) pareia de novo e baixa tudo.
-- **Só na rede de casa**, pelo Hub do PC (o app de bandeja), que já pareia aparelhos por código. HTTP simples na porta 8766; a chave do pareamento vai no cabeçalho `Authorization`.
+- **Só na rede de casa**, originalmente feita para o **Hub do PC** (app pessoal de bandeja externo a este repositório), mas qualquer servidor local que implemente o protocolo mínimo abaixo é compatível. Usa HTTP simples na porta `8766` (pensado exclusivamente para LAN doméstica confiável); a chave do pareamento vai no cabeçalho `Authorization: Bearer <token>`.
 - **Automática:** ao abrir o app (depois de carregar a árvore), 5 s depois da última edição, ao sair do app e pelo botão **Sincronizar agora**. Se o PC não responde, uma tarefa do Android (`JobScheduler`) tenta de novo quando houver Wi-Fi, com espera crescente, mesmo com o app fechado.
 - **Plano B: Syncthing.** O formato funciona com ele sem mudar nada. Só que o app oficial para Android foi descontinuado em dezembro de 2024 (o fork da comunidade continua vivo), ele não alcança a pasta privada de outro app (os cadernos teriam de ir para o armazenamento compartilhado, com a permissão de acesso a todos os arquivos) e é lento com muitos arquivos pequenos nesse armazenamento.
 - **Ler no PC:** a cópia no PC tem os mesmos arquivos, no formato acima; um visualizador ou exportador de PDF/SVG no PC só precisa desse formato, sem o Jetpack Ink.
@@ -195,10 +196,13 @@ Como nenhum arquivo tem dois escritores, sincronizar é só **copiar os arquivos
 
 Tudo de `arvore/` e `cadernos/` dentro da pasta privada do app, com o caminho relativo como nome (`cadernos/<uuid>/registros/<aparelho>-000001.log`). Ficam de fora os `*.tmp` (arquivos pela metade) e nomes que o Hub recusaria.
 
-### Protocolo (no Hub: `/sinc/v1/acervo/meu-caderno/...`)
+### Protocolo (pareamento em `/sinc/v1/parear` e acervo em `/sinc/v1/acervo/meu-caderno/...`)
+
+Todas as rotas do acervo exigem o cabeçalho `Authorization: Bearer <token>` obtido no pareamento:
 
 | Pedido | Faz |
 |---|---|
+| `POST /sinc/v1/parear` | recebe JSON `{"codigo", "aparelho", "nome"}` e devolve `{"token": "..."}` |
 | `GET .../` | lista `{caminho, tamanho, sha256}` de todos os arquivos |
 | `GET .../<caminho>?desde=N` | os bytes de N até o fim, com `X-Tamanho` e `X-Sha256` do arquivo inteiro |
 | `PUT .../<caminho>?desde=0` | troca o arquivo pelo corpo |

@@ -1,14 +1,50 @@
-# Meu caderno
+# Caderno Infinito
 
-App Android de anotações à mão com caneta, em Kotlin + Jetpack Ink. Alvo: Xiaomi Pad 7 com a caneta da Xiaomi.
+App Android (**Meu caderno**) de anotações à mão livre com caneta, em Kotlin, **Jetpack Ink** e **Jetpack Compose**. Funciona **100% offline** em tablets Android 10+ (`minSdk 29`), tendo como alvo principal o **Xiaomi Pad 7** com a **Xiaomi Focus Pen** e compatibilidade com canetas padrão do Android.
 
-- **Caneta** desenha. **Dedo** arrasta a tela (1 dedo) e dá zoom (pinça com 2).
+## Destaques
+
+- **Canvas infinito de baixa latência:** desenho em *front-buffer* (`InProgressStrokesView`) direto na View, com predição de movimento e renderização em blocos com `RenderNode` + esboços em segundo plano no zoom afastado.
+- **Rejeição de palma:** dedo encostado junto com a caneta, ou até 0,4 s após a caneta ser vista (encostada ou pairando), é ignorado automaticamente.
+- **Pincéis e cores:** Caneta (com pressão ou variante *marcador*), Marca-texto e Lápis (com pressão ou variante *sem pressão*), 3 atalhos de espessura por pincel, anel de 8 cores rápidas, roda completa e 7 sub-tons por cor.
+- **Borracha e seleção em laço:** borracha parcial ou traço inteiro (com opção de tamanho pela pressão); seleção em laço para mover, redimensionar (proporcional ou só largura/altura), girar, apagar, duplicar, recolorir e trocar de camada.
+- **Imagens e PDFs em dois níveis:** inserção de imagens, câmera, PDFs (como caderno novo, páginas empilhadas ou visualizador página a página com recorte na borda) e carregamento progressivo (`BitmapRegionDecoder` e `PdfRenderer`).
+- **Camadas:** painel flutuante com miniaturas ao vivo, ordenação por arraste, visibilidade, cadeado e opacidade composta por camada inteira (`saveLayerAlpha`).
+- **Links, prévias e modo vivo:** cartões para cadernos, pontos específicos com zoom, pastas e sites — com extração de prévia/oEmbed, miniaturas de destino, espiada ao pairar a caneta e player embutido (*Vivo*).
+- **Formato próprio sem conflitos:** logs binários *append-only* por aparelho com mescla determinística (*Lamport + LWW*), pastas e lixeira em [docs/FORMATO.md](docs/FORMATO.md).
+- **Cópia no PC opcional:** sincronização incremental em rede local via HTTP simples, sem depender de nuvem.
+
+## Capturas de tela
+
+![Barra de ferramentas e canvas com cartão de link](docs/prints/01-barra-e-canvas.png)
+
+| | |
+|---|---|
+| ![Anel de cores](docs/prints/02-anel-de-cores.png)<br>Anel de 8 cores rápidas com acesso à roda e sub-cores | ![Painel de espessura](docs/prints/03-painel-espessura.png)<br>Atalhos de espessura, prévia do traço e deslizador |
+| ![Menu Inserir](docs/prints/04-menu-inserir.png)<br>Inserir imagem, câmera, PDF, colar ou link | ![Menu Fundo e papel](docs/prints/05-menu-fundo-e-papel.png)<br>Padrões de papel (liso, pontos, linhas, quadriculado) e cores |
+| ![Gaveta de cadernos](docs/prints/06-gaveta-cadernos.png)<br>Árvore de pastas, cadernos, busca e lixeira | ![Ajustes no tema escuro](docs/prints/07-ajustes-escuro.png)<br>Estilos visuais (Estúdio, Material You, Técnico) e tema escuro |
+
+![Modo foco com barra recolhida](docs/prints/08-modo-foco.png)
+
+## Sumário
+
+- [Navegação e gestos](#navegação-e-gestos)
+- [Recursos](#recursos)
+- [Botões da caneta e Xiaomi Focus Pen](#botões-da-caneta-e-xiaomi-focus-pen)
+- [Cópia no PC (opcional)](#cópia-no-pc-opcional)
+- [Arquitetura](#arquitetura)
+- [Compilar e instalar](#compilar-e-instalar)
+- [Licença](#licença)
+
+## Navegação e gestos
+
+- **Caneta** desenha. **Dedo** arrasta a tela (1 dedo) e dá zoom (pinça com 2 dedos).
 - Um dedo que encosta com a caneta encostada, ou até 0,4 s depois de a caneta ser vista (encostada ou pairando), conta como palma e é ignorado.
 - No emulador, o mouse desenha como se fosse caneta e a roda do mouse dá zoom.
 
-O formato dos arquivos e a sincronização com o PC estão em [docs/FORMATO.md](docs/FORMATO.md).
+## Recursos
 
-## Cadernos e pastas
+### Cadernos e pastas
 
 O botão ☰ na barra, ou um dedo puxado da borda esquerda da tela, abre a gaveta com a árvore de pastas e cadernos. Cada caderno é salvo traço a traço e reaberto onde parou (cada um guarda a própria posição e zoom).
 
@@ -19,17 +55,7 @@ O botão ☰ na barra, ou um dedo puxado da borda esquerda da tela, abre a gavet
 - **Lixeira:** uma pasta vai com tudo o que tem dentro. Dá para **Restaurar** (volta para a pasta de origem, ou para a raiz se ela não existir mais), **Apagar de vez** um item ou **Esvaziar** tudo. Se o caderno aberto for para a Lixeira, abre o editado mais recentemente (ou um novo).
 - O botão Voltar fecha a Lixeira e depois a gaveta.
 
-## Cópia no PC
-
-Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do PC + código de 6 números que o Hub mostra em *Sincronização de celulares → Parear um celular*). Depois disso, todos os cadernos são copiados para o PC sozinhos: ao abrir o app, alguns segundos depois de cada edição e ao sair. Também dá para **Sincronizar agora** e ver quando foi a última cópia.
-
-- Só funciona na rede de casa, com o Hub aberto e a sincronização ligada nele. Fora de casa, o app tenta de novo quando voltar ao Wi-Fi.
-- Num tablet novo, ou com o app reinstalado, é só parear de novo: os cadernos, pastas e anexos voltam.
-- O PC só guarda a cópia; quem escreve é sempre o tablet. Detalhes em [docs/FORMATO.md](docs/FORMATO.md#sincronização-com-o-pc-fase-5).
-
-## Canvas infinito
-
-### Ferramentas
+### Ferramentas de desenho
 
 | Ferramenta | Como funciona |
 |---|---|
@@ -38,17 +64,19 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 | Cor | Abre o anel com 8 cores rápidas. O botãozinho de arco-íris (ou descer a ponta abaixo do anel) abre a roda de cores. Arrastar uma cor da roda até um espaço do anel substitui aquela cor. **Sub-cores:** parar 0,5 s numa cor do anel (com a ponta pairando ou o dedo encostado) escurece o resto e mostra 7 tons dela num arco, do mais claro ao mais escuro, com um ✕ embaixo. O tom escolhido substitui aquela cor no anel. Pelo toque: toque no tom, ou arraste o dedo até ele e solte; o ✕ (ou tocar fora) volta ao anel. |
 | Borracha | Tocar de novo abre a escolha entre **parcial** (o padrão) e **traço inteiro**, e o tamanho. O tamanho é na tela, então não muda com o zoom. Com **Tamanho pela pressão** ligado, o tamanho escolhido é o máximo, alcançado com a mesma pressão que dá a espessura máxima da caneta (Sensível/Normal/Firme); encostando de leve, a borracha fica com 1/4 dele. Pairando, o círculo mostra o tamanho máximo. |
 | Selecionar | Circule com a caneta: entra o traço, a imagem ou o link que tiver pelo menos metade dentro da volta. Arraste dentro da caixa para mover, os cantos para redimensionar (mantém a proporção), as alças no meio dos lados para esticar só na largura ou só na altura (ao longo da caixa, mesmo girada; um lado curto na tela esconde a sua, e um visualizador de PDF só tem os cantos) e a alça ↻ para girar. O cartão de link esticado não deforma: ganha a largura ou a altura e refaz o texto. Só entra o que está na camada ativa. O menu tem **Apagar**, **Duplicar**, **Cor** (a cor só muda os traços), **Camada** (leva a seleção para outra camada) e, com um link, **Exibir**. Com a seleção aberta, o dedo também arrasta a caixa e as alças e toca no menu. Tocar fora encerra e volta para a caneta. |
-| Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app), e **Link…** (veja Links, abaixo). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto), se entra **aqui**, no caderno aberto, com as páginas uma embaixo da outra, ou se entra **como visualizador** (veja abaixo). |
+| Inserir | **Imagem…** (uma ou várias, da galeria ou dos arquivos), **Foto da câmera**, **PDF…** e **Colar** (imagem copiada de outro app), e **Link…** (veja [Links, prévias e modo vivo](#links-prévias-e-modo-vivo)). Também dá para usar **Compartilhar → Meu caderno** na galeria, no navegador ou no gerenciador de arquivos. A imagem entra no meio da tela, no tamanho natural ou reduzida para caber, e já selecionada. Um PDF pergunta se vira um **caderno novo** (com o nome do arquivo, na mesma pasta do caderno aberto), se entra **aqui**, no caderno aberto, com as páginas uma embaixo da outra, ou se entra **como visualizador** (veja [Visualizador de PDF](#visualizador-de-pdf)). |
 | Desfazer / Refazer | Botões na barra. O histórico vale enquanto o app está aberto. |
 | ⋮ | Fundo do caderno (liso, o padrão; pontos, linhas ou quadriculado), Centralizar, **Limpar caderno…** (apaga todos os traços e imagens depois de confirmar; o Desfazer traz de volta), Ajustes. |
 
-**Imagens e PDFs:**
+### Imagens e PDFs
+
 - **Segurar o dedo parado 0,5 s** sobre uma imagem ou página de PDF seleciona ela (o tablet vibra) e o mesmo dedo já arrasta. Daí em diante funciona como o Selecionar.
 - Dentro de uma camada, tudo é desenhado na ordem em que entrou: **o que vem depois fica por cima**, seja traço, marca-texto, imagem ou PDF. Para escrever sobre uma imagem, basta escrever depois de inseri-la (ou numa camada acima da dela).
 - A borracha não apaga imagens. Para tirar uma, selecione e use **Apagar**.
 - Fotos grandes e PDFs carregam em dois níveis: uma versão leve da imagem inteira e, ao parar o zoom, só a parte visível na resolução da tela. Por isso o PDF fica nítido em qualquer zoom.
 
-**Visualizador de PDF:**
+### Visualizador de PDF
+
 - Mostra **uma página por vez**, com a faixa **‹ n / N ›** embaixo dela. Os botões da faixa funcionam com a caneta ou o dedo. **Tocar no número** abre "Ir para a página" (digitar ou deslizar).
 - **Tocar com o dedo** perto da borda esquerda ou direita da página (15% de cada lado) também vira a página.
 - **Cada página guarda o que é dela:** o traço que começa na página, e a imagem ou o link cujo centro cai nela, pertencem à página aberta. Ao trocar de página, eles somem e aparecem os da outra. O que começa fora da página é do caderno e fica sempre à vista.
@@ -57,9 +85,10 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 - Segurar o dedo 0,5 s no visualizador o seleciona com o que está na página aberta. **Mover, redimensionar e girar levam junto o que é de todas as páginas.** **Duplicar** copia o visualizador com o que está em todas as páginas. **Apagar** esconde tudo o que é das páginas, e o Desfazer traz de volta.
 - O caderno lembra a página aberta de cada visualizador. Trocar de página não entra no Desfazer.
 
-**Links:**
+### Links, prévias e modo vivo
+
 - **Inserir → Link…** mostra a árvore de pastas e cadernos e, no topo, **Endereço da web…**. O cartão entra no meio da tela, já selecionado.
-- Destinos:
+- **Destinos:**
   - **Caderno inteiro:** abre onde o caderno parou.
   - **Lugar dentro de um caderno:** depois de escolher o caderno, escolha **Um lugar dentro dele…**. Aparece uma faixa embaixo; vá até o lugar (pode trocar de caderno pela gaveta) e toque em **Ligar aqui**. O app volta para onde você estava e põe o cartão lá. O link abre naquele ponto, com aquele zoom.
   - **Pasta:** abre a gaveta com a pasta aberta.
@@ -75,13 +104,14 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 - O cartão mostra o nome atual do destino; renomear o caderno ou a pasta atualiza o cartão. Se o destino for para a Lixeira ou for apagado, o cartão fica cinza e não abre.
 - Como as imagens: segurar o dedo 0,5 s seleciona o cartão (mover, redimensionar, girar, apagar, duplicar), a borracha não apaga e o que vier depois fica por cima. Uma imagem por cima tapa o link; traços por cima não.
 
-**Camadas:**
+### Camadas
+
 - O painel de camadas é um cartão flutuante no canto de cima à direita, por cima do canvas (à esquerda da barra, quando ela é a coluna da direita). **Arrastado para a direita**, ele recua e deixa só uma alcinha na borda; **tocar na alcinha** ou **puxar o dedo da borda direita**, perto dela, traz de volta. Fica como foi deixado.
 - Tudo está numa camada: traços, imagens, PDFs, visualizadores e links. A camada de cima no painel é desenhada por cima. Um caderno de antes das camadas abre com tudo na **Camada 1**.
 - Cada camada tem a miniatura do que aparece na tela nela, o **olho** e o **cadeado**. O cartão tracejado com **+**, embaixo das camadas, cria uma camada logo acima da ativa, que já fica ativa.
 - **Tocar no cartão** torna a camada ativa (fica destacada). O que se desenha, insere ou cola entra nela.
 - **Dedo segurando o cartão** o arrasta para mudar a ordem.
-- **Caneta segurando o cartão** abre o menu da camada (por enquanto, **Apagar camada**). Sem tirar a caneta da tela, dá para arrastar até **Apagar camada** (o item acende) e soltar ali para apagar. Soltando fora, o menu fica aberto e dá para tocar nele normalmente.
+- **Caneta segurando o cartão** abre o menu da camada (**Apagar camada**). Sem tirar a caneta da tela, dá para arrastar até **Apagar camada** (o item acende) e soltar ali para apagar. Soltando fora, o menu fica aberto e dá para tocar nele normalmente.
 - **Olho:** tocar (dedo ou caneta) oculta e mostra. **Caneta segurando no olho** ajusta a **opacidade**: sem tirar a ponta, subir aumenta e descer diminui, de 5 em 5% (cerca de 8 dp por passo), com um mini indicador ao lado mostrando o valor, como o tamanho da ponta com o botão 3. A pupila do olho fica mais clara conforme a opacidade. A camada é composta inteira, então traços que se cruzam não escurecem no cruzamento.
 - **Cadeado:** trava a camada; ela continua visível, mas não aceita desenho, borracha nem seleção (tentar avisa).
 - A **borracha**, o **Selecionar** e o segurar o dedo numa imagem só pegam o que está na camada ativa.
@@ -90,87 +120,125 @@ Em **Ajustes → Cópia no PC**, o tablet pareia com o Hub do PC (endereço do P
 - Um visualizador de PDF leva as páginas com ele: ocultar a camada dele esconde também o que está nas páginas, mesmo que esteja em outra camada.
 - Enquanto se escreve, o traço em andamento aparece por cima de tudo e sem a opacidade da camada; ao soltar, vai para o lugar dele.
 
-**Botões da caneta** (clique = soltar em menos de 0,35 s). O padrão:
-- **De baixo:** clique liga e desliga a borracha; segurado, passa ao próximo pincel (Caneta → Marca-texto → Lápis → Caneta), cada um na variante usada por último (ex.: Caneta como marcador).
-- **De cima:** clique passa ao próximo dos 3 tamanhos da ponta do pincel atual (uma bolinha na ponta mostra o novo tamanho); segurado com a caneta pairando, abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
-- **Curto (botão 3):** um clique rápido entra e sai do Selecionar. Segurado, subir ou descer a ponta muda o tamanho da ferramenta atual (pincel ou borracha). Cerca de 40 dp de movimento dobra ou divide o tamanho por 2. Enquanto ele está segurado, a caneta não escreve. Um mini menu parado mostra o deslizador e o valor, e uma bolinha na ponta mostra o tamanho do traço na cor atual.
-- Em **Ajustes > Caneta** dá para escolher o que cada botão faz no clique e segurando: nada, borracha, próximo pincel, pincel anterior, próximo tamanho, Selecionar, desfazer ou refazer; segurando, também o anel de cores e o tamanho subindo/descendo a ponta. **Restaurar o padrão** volta ao de cima.
+### Interface, estilos e ajustes
 
-**Xiaomi Focus Pen no HyperOS:** os botões chegam como teclado Bluetooth ("Xiaomi Focus Pen Keyboard"): o de cima manda Page Up, o de baixo Page Down e o curto F19 (laser, que o sistema sempre consome). O HyperOS segura a tecla até 0,38 s e, se o botão continuar apertado, dispara os atalhos dele (Page Up = print parcial, Page Down = nota rápida) em vez de entregar ao app. Não há ajuste na interface para desligar isso; os atalhos só param com o modo de jogo ativo (`gb_boosting=1`). Por isso o app liga o modo de jogo enquanto está na frente e devolve o valor anterior ao sair (`dados/ModoJogo`). Para isso ele precisa de uma permissão que só o adb concede, uma vez por instalação (vale para as atualizações; reinstalar do zero pede de novo):
+Em **Ajustes**, é possível configurar:
+
+- **Estilo da interface e aparência:** 3 estilos visuais (**Estúdio**, **Material You** e **Técnico**) com aparência **Sistema**, **Claro** ou **Escuro**, além de **Modo foco** para recolher a barra.
+- **Posição da barra:** topo, flutuante (arrastável pela alça ⠿), coluna à esquerda ou coluna à direita.
+- **Cartões de link:** modo de exibição padrão (*Imagem e dados*, *Só imagem*, *Só dados* ou *Vivo*).
+- **Caneta:** ações personalizadas para clique e aperto longo de cada botão.
+- **Modo diagnóstico:** exibe na barra pressão, amostras por segundo, toques de palma ignorados, zoom, quantidade de traços (total e na tela), tempo de desenho do quadro, estado dos botões da caneta e última tecla recebida. Inclui o botão **Gerar 2000 traços de teste** para medir fluidez (desfazível em um toque).
+
+## Botões da caneta e Xiaomi Focus Pen
+
+Clique = soltar em menos de 0,35 s. Padrão configurado no app:
+
+- **De baixo (primário):** clique liga e desliga a borracha; segurado, passa ao próximo pincel (Caneta → Marca-texto → Lápis → Caneta), cada um na variante usada por último (ex.: Caneta como marcador).
+- **De cima (secundário):** clique passa ao próximo dos 3 tamanhos da ponta do pincel atual (uma bolinha na ponta mostra o novo tamanho); segurado com a caneta pairando, abre o anel de cores em volta da ponta. Leve a ponta até a cor e solte o botão. Parando 0,5 s na cor, abrem as sub-cores: leve a ponta ao tom e solte o botão, ou passe a ponta no ✕ para voltar ao anel.
+- **Curto (botão 3):** um clique rápido entra e sai do Selecionar. Segurado, subir ou descer a ponta muda o tamanho da ferramenta atual (pincel ou borracha). Cerca de 40 dp de movimento dobra ou divide o tamanho por 2. Enquanto ele está segurado, a caneta não escreve. Um mini menu parado mostra o deslizador e o valor, e uma bolinha na ponta mostra o tamanho do traço na cor atual.
+
+Em **Ajustes → Caneta**, cada botão aceita ações independentes para clique e segurar: nada, borracha, próximo pincel, pincel anterior, próximo tamanho, Selecionar, desfazer ou refazer (e, ao segurar, também anel de cores e tamanho subindo/descendo a ponta). **Restaurar o padrão** volta à configuração acima.
+
+Em outros aparelhos, os códigos padrão do Android (`KEYCODE_STYLUS_BUTTON_PRIMARY`/`SECONDARY`, API 34+) e teclas de canetas Bluetooth cujo nome contenha `"pen"` ou `"stylus"` funcionam automaticamente (`tela/BotoesCaneta`).
+
+### Xiaomi Focus Pen no HyperOS
+
+Os botões da Xiaomi Focus Pen chegam como teclado Bluetooth (`"Xiaomi Focus Pen Keyboard"`): o de cima manda `Page Up`, o de baixo `Page Down` e o curto `F19` (`KEYCODE_BUTTON_6`). O HyperOS segura a tecla até 0,38 s e, se o botão continuar apertado, dispara os atalhos do sistema (`Page Up` = print parcial, `Page Down` = nota rápida, `F19` = laser) em vez de entregar ao app.
+
+Como não há ajuste na interface do sistema para desligar isso, o app ativa o modo de jogo do HyperOS (`gb_boosting = 1`) enquanto está em primeiro plano e restaura o valor anterior ao sair (`dados/ModoJogo`). Para isso, conceda a permissão uma vez por instalação via `adb` (atualizações por cima mantêm; reinstalar do zero pede de novo):
 
 ```powershell
 adb shell pm grant br.caderno android.permission.WRITE_SECURE_SETTINGS
 ```
 
-Sem a permissão o app funciona igual, mas segurar os botões vira print parcial e nota rápida; clique rápido chega ao app de qualquer jeito.
+Sem essa permissão, o app funciona normalmente, mas segurar os botões aciona os atalhos do HyperOS (o clique rápido continua chegando ao app).
 
-**Ajustes:** posição da barra (topo, flutuante arrastável pela alça ⠿, coluna à esquerda ou à direita), o que cada botão da caneta faz e modo diagnóstico.
+## Cópia no PC (opcional)
 
-**Modo diagnóstico:** mostra na barra:
-- a pressão;
-- as amostras por segundo;
-- os toques de palma ignorados;
-- o zoom;
-- os traços (no total e na tela);
-- o tempo de desenho do quadro;
-- o estado dos botões da caneta e a última tecla recebida.
+O app funciona **100% offline** sem nenhum servidor. A opção **Ajustes → Cópia no PC** é opcional e faz backup incremental dos cadernos para o computador na rede doméstica.
 
-Tem também o botão **Gerar 2000 traços de teste**, para medir a fluidez. Esses traços se apagam com um Desfazer.
+Originalmente ela conversa com um app companheiro de bandeja pessoal chamado **Hub** (externo a este repositório), mas o protocolo HTTP é mínimo e aberto: `POST /sinc/v1/parear` mais 5 rotas `/sinc/v1/acervo/meu-caderno/...`, todas documentadas em [docs/FORMATO.md](docs/FORMATO.md#sincronização-com-o-pc-fase-5). Qualquer servidor local que implemente essas rotas funciona como destino de cópia.
 
-### Como o código está dividido
+- **Funcionamento:** ao parear (endereço do PC + código de 6 dígitos), os cadernos são enviados automaticamente ao abrir o app, 5 s após editar e ao sair (além do botão **Sincronizar agora**). Fora de casa, o `JobScheduler` tenta novamente ao voltar ao Wi-Fi.
+- **Restauração:** em outro tablet ou após reinstalar, basta parear novamente para baixar toda a árvore de cadernos e anexos.
+- **Rede local apenas:** a sincronização usa HTTP simples na porta `8766` (com token no cabeçalho `Authorization: Bearer`) e foi pensada exclusivamente para a rede Wi-Fi de casa.
 
-- `modelo/`: Kotlin puro, testado na JVM.
+## Arquitetura
+
+- `modelo/` — Kotlin puro, testado na JVM:
   - `Geometria`: retângulos, transformação afim e distâncias.
-  - `IndiceEspacial`: grade de células.
+  - `IndiceEspacial`: grade de células (256 unidades).
   - `Cena`: mescla dos registros por elemento.
-  - `Camadas`: a camada montada dos registros `Meta` e a ordem de desenho (`ChaveDesenho`).
+  - `Camadas`: camada montada dos registros `Meta` e ordem de desenho (`ChaveDesenho`).
   - `Editor`: edições e desfazer.
   - `Borracha` e `Laco`.
-  - `Selecao`: as alças.
+  - `Selecao`: caixa e alças de movimento, escala, estiramento e rotação.
   - `Posicionamento`: onde e com que tamanho entram imagens, páginas de PDF e cartões de link.
-  - `Destino`: o texto do destino de um link e `CartaoLink`, o que o cartão mostra.
-  - `ExibicaoLink`: como o cartão mostra o destino (imagem, dados, os dois ou vivo). `EmbedVivo`: o player de cada site para o modo vivo.
-  - `PreviaWeb`: a prévia de uma página, gravada como `Meta`. `ExtratorPrevia`: lê título, descrição, imagem, ícone e o oEmbed anunciado do HTML, e sabe o oEmbed dos sites conhecidos.
-  - `Arvore`: pastas e cadernos (mãe efetiva, ciclos, Lixeira) e `EdicaoArvore`, que gera as mudanças.
-- `dados/`: o formato em disco, também testado na JVM.
-  - `Codec`: um registro em bytes.
-  - `Repositorio`: logs, segmentos e compactação.
-  - `SessaoCaderno`: carrega e grava em segundo plano.
-  - `SessaoArvore`: o mesmo para a árvore.
-  - `Anexos`: arquivos de imagem e PDF, endereçados pelo SHA-256.
-  - `Importador`: traz imagens e PDFs de fora (seletor, câmera, colar, compartilhar).
-  - `BuscadorPrevia` (testado contra um servidor local): baixa a página (ou o oEmbed) de um link da web e guarda a imagem e o ícone nos anexos.
-  - `MiniaturasDestino`: as fotos dos destinos dos links internos, só no aparelho.
-- `sinc/`: a cópia no PC.
-  - `PlanoSinc` (testado na JVM): o que mandar, baixar ou apagar.
-  - `Sincronizador` (testado na JVM, contra um Hub de mentira): faz o plano, em blocos, com retomada.
-  - `ClienteAcervo`: o protocolo HTTP do Hub (testado contra um servidor local). `ConfigSinc`: endereço, chave e vistos.
-  - `MotorSinc`: uma sincronização de cada vez no processo. `ControleSinc`: quando sincronizar. `TarefaSinc`: tenta de novo mais tarde.
-- `tela/`: Views do Android.
-  - `CanvasCaderno`: entrada da caneta, ferramentas e seleção.
-  - `CamadaTracos`: desenho por blocos com `RenderNode` e culling, cada camada com a opacidade dela, e as miniaturas do painel de camadas.
-  - `Tinta`: conversão para o Jetpack Ink.
-  - `DesenhoLink`: o cartão de um link (compacto ou grande, com a prévia). `CacheMiniaturas`: as imagens e ícones das prévias e as fotos dos destinos. `Fotografo`: a foto do caderno fora da tela (só a camada do caderno, sem a interface). `DesenhoVisor`: a faixa ‹ n / N › do visualizador de PDF. `VivoNoCartao`: o player (WebView) do modo vivo, por cima do cartão.
-  - `NivelImagem` (testado na JVM): que resolução carregar de cada imagem. `CacheImagens`: carrega em segundo plano (`BitmapRegionDecoder` e `PdfRenderer`) e descarta o que está longe.
-- `ui/`:
-  - Barra em Compose, nas 3 posições (`BarraFerramentas`), e diálogo de ajustes.
-  - Anel e roda de cores (`AnelDeCoresView`, com a geometria em `GeometriaAnel`).
-  - `EstadoApp`: ferramentas e preferências. `SecaoCopiaPc`: a seção Cópia no PC dos ajustes.
-  - Gaveta da árvore em Compose (`GavetaArvore`) e datas (`Datas`).
-  - `PainelCamadas`: o painel de camadas, cartão flutuante em Compose por cima do canvas (separa caneta e dedo nos gestos).
-  - `HistoricoVisitas` (testado na JVM): para onde o Voltar leva depois de seguir links. `FaixaEscolherLugar`: a faixa do Ligar aqui. `DialogosLink`: os diálogos do Inserir → Link…. `DialogoPagina`: o "Ir para a página" do visualizador.
-- Desenho dos cadernos (`tela/CamadaTracos`): blocos de 1024 unidades com uma lista de desenho (RenderNode) por camada, e camadas translúcidas são compostas com `saveLayerAlpha` no canvas já escalado (mudar a opacidade não regrava nenhum nó). Depois de um zoom grande os blocos são regravados aos poucos (orçamento de 4 ms por quadro, do centro para fora). Com o zoom abaixo de ~0,5 px por unidade, os blocos viram imagens desenhadas em segundo plano com o traço simplificado (`modelo/Esboco`, `tela/DesenhoEsboco`); as miniaturas das camadas usam o mesmo esboço. Marcas `caderno:*` no Perfetto/systrace mostram gravação de blocos, esboços, miniaturas e gravações em disco.
-- O canvas é uma View comum direto na janela, sem `AndroidView` do Compose, para a caneta chegar sem atraso. O traço em andamento é desenhado em front-buffer pelo `InProgressStrokesView`.
+  - `Destino`: texto do destino de um link e `CartaoLink`.
+  - `ExibicaoLink` e `EmbedVivo`: modos de exibição e player de cada site para o modo vivo.
+  - `PreviaWeb` e `ExtratorPrevia`: prévia gravada em `Meta`, parser de HTML/oEmbed e provedores conhecidos.
+  - `Arvore` e `EdicaoArvore`: pastas, cadernos, mãe efetiva, ciclos e lixeira.
+- `dados/` — persistência em disco, testada na JVM:
+  - `Codec`: serialização binária de registros.
+  - `Repositorio`: logs *append-only*, rotação de segmentos e compactação.
+  - `SessaoCaderno` e `SessaoArvore`: carga e gravação em segundo plano.
+  - `Anexos`: imagens e PDFs endereçados por SHA-256.
+  - `Importador`: seletor de arquivos, câmera, área de transferência e compartilhamento.
+  - `BuscadorPrevia` (testado contra servidor local): busca página/oEmbed e salva imagem e ícone como anexos.
+  - `MiniaturasDestino`: fotos locais dos destinos internos.
+  - `ModoJogo` e `Diagnostico`: integração opcional com `gb_boosting` e log de tempos.
+- `sinc/` — sincronização incremental com o PC:
+  - `PlanoSinc` e `Sincronizador`: decisão por arquivo, envio em blocos de 4 MB, acréscimo de logs, download com retomada e conferência SHA-256.
+  - `ClienteAcervo`: cliente HTTP do protocolo `/sinc/v1`. `ConfigSinc`: endereço, token e estado *visto*.
+  - `MotorSinc`, `ControleSinc` e `TarefaSinc`: fila única no processo, gatilhos de UI e reagendamento via `JobScheduler`.
+- `tela/` — Views do Android e renderização:
+  - `CanvasCaderno`: entrada de caneta/dedo, ferramentas e seleção.
+  - `CamadaTracos`: blocos de 1024 unidades com `RenderNode`, *culling*, composição por camada e miniaturas.
+  - `Tinta`: conversão de traços para o Jetpack Ink.
+  - `DesenhoLink`, `CacheMiniaturas`, `Fotografo`, `DesenhoVisor` e `VivoNoCartao`.
+  - `NivelImagem` e `CacheImagens`: carregamento em dois níveis (`BitmapRegionDecoder` e `PdfRenderer`).
+- `ui/` — interface em Jetpack Compose:
+  - `BarraFerramentas` (4 posições: topo, flutuante, coluna esquerda ou direita) e `DialogoAjustes`.
+  - `AnelDeCoresView`, `GeometriaAnel`, `GeometriaSubCores` e `TonsDeCor`.
+  - `EstadoApp`, `PainelCamadas`, `GavetaArvore` e `SecaoCopiaPc`.
+  - `HistoricoVisitas`, `FaixaEscolherLugar`, `DialogosLink`, `DialogoExibicaoLink`, `EspiadaLink` e `DialogoPagina`.
 
-## Compilar e testar
+### Renderização e desempenho
+
+- O canvas é uma `View` direta na janela (sem `AndroidView` do Compose) para entregar eventos da caneta sem atraso, com o traço em andamento desenhado em *front-buffer* pelo `InProgressStrokesView`.
+- Os blocos de 1024×1024 unidades mantêm um `RenderNode` por camada, e camadas translúcidas são compostas com `saveLayerAlpha` no canvas já escalado (mudar a opacidade não regrava nenhum nó).
+- Após um zoom grande, os blocos são regravados aos poucos (orçamento de 4 ms por quadro, do centro para fora). Abaixo de ~0,5 px por unidade, passam a usar imagens desenhadas em segundo plano com o traço simplificado (`modelo/Esboco`, `tela/DesenhoEsboco`); as miniaturas das camadas usam o mesmo esboço.
+- Marcas `caderno:*` no Perfetto/systrace expõem gravação de blocos, esboços, miniaturas e gravações em disco.
+- A especificação completa do formato binário e das regras de reconciliação está em [docs/FORMATO.md](docs/FORMATO.md).
+
+## Compilar e instalar
+
+### Requisitos
+
+- Android 10 ou superior (`minSdk 29`) no aparelho/emulador
+- JDK 17
+- Android SDK com `compileSdk 36`
+
+### Testes unitários e build debug
+
+No Windows (PowerShell):
 
 ```powershell
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
+No Linux/macOS:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+
 O APK sai em `app/build/outputs/apk/debug/app-debug.apk`.
 
-Para usar no tablet, instale a **release** (R8 + perfil de base, assinada com a mesma chave de debug, então instala por cima sem perder os cadernos). A build debug roda interpretada e é bem mais lenta, só serve para depurar:
+### Build release (para uso diário no tablet)
+
+A build `debug` roda interpretada e é bem mais lenta; para usar no tablet, compile a **release** (R8 + *Baseline Profile*). Ela é assinada com a chave padrão de `debug` intencionalmente para permitir instalação local por cima da `debug` sem perder os cadernos:
 
 ```powershell
 .\gradlew.bat assembleRelease
@@ -178,4 +246,8 @@ adb install -r app\build\outputs\apk\release\app-release.apk
 adb shell cmd package compile -m speed -f br.caderno
 ```
 
-O último comando compila tudo já (sem ele, o perfil de base é aplicado pelo sistema quando o tablet fica ocioso). Com a release, `adb shell run-as br.caderno` não funciona mais.
+O último comando força a compilação AOT imediata (sem ele, o sistema aplica o perfil quando o tablet fica ocioso). Na build release, `adb shell run-as br.caderno` fica desabilitado.
+
+## Licença
+
+Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).
