@@ -189,6 +189,8 @@ class EstadoApp(private val prefs: SharedPreferences) {
     var escolhaPagina by mutableStateOf<EscolhaPagina?>(null)
     var passoLink by mutableStateOf<PassoLink?>(null)
     var textoDiagnostico by mutableStateOf("")
+    /** Um caderno está sendo carregado (a tela ainda não tem o conteúdo dele). */
+    var abrindoCaderno by mutableStateOf(false)
 
     /** Última ferramenta de desenho (caneta) ou de apagar, para o botão da caneta alternar. */
     val tamanhoAtual: Float get() = tamanhos.getValue(pincel)[indiceTamanho.getValue(pincel)]

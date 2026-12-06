@@ -155,6 +155,9 @@ class CacheImagens(
         fila.execute { carregarDetalhe(e, novo) }
     }
 
+    /** Quantas imagens perto da tela ainda esperam a primeira versão (diagnóstico). */
+    fun esperando(): Int = estados.values.count { it.pedindoBase }
+
     /** Solta o que não foi usado há mais tempo até caber em [ORCAMENTO_BYTES]. [visiveis]: não soltar. */
     fun aparar(visiveis: Set<IdElemento>) {
         var total = estados.values.sumOf { it.bytes }

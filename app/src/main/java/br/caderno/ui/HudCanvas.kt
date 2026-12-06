@@ -225,6 +225,55 @@ fun IndicadorFerramenta(
  * Indicador temporário de zoom sobre o canvas. Aparece ao alterar o zoom ([EstadoApp.ultimoZoomMs])
  * e desaparece após 1,8 s; quando diferente de 100%, tocar restaura o zoom padrão.
  */
+/**
+ * "Abrindo caderno…" enquanto o carregamento demora (só depois de um instante, para não
+ * piscar nos cadernos que abrem logo).
+ */
+@Composable
+fun IndicadorAbrindo(estado: EstadoApp) {
+    val tokens = LocalTokensVisual.current
+    var visivel by remember { mutableStateOf(false) }
+    LaunchedEffect(estado.abrindoCaderno) {
+        if (estado.abrindoCaderno) {
+            delay(250)
+            visivel = true
+        } else {
+            visivel = false
+        }
+    }
+    AnimatedVisibility(
+        visible = visivel,
+        enter = scaleIn(CadernoMotion.molaSuave, 0.88f) + fadeIn(),
+        exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(tokens.raioBarraFlutuante),
+            color = tokens.superficieBarraFlutuante,
+            contentColor = tokens.textoPrincipal,
+            shadowElevation = tokens.elevacaoFlutuante,
+            border = BorderStroke(tokens.larguraBorda, tokens.borda),
+            modifier = Modifier.semantics { contentDescription = "Abrindo o caderno" },
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = tokens.acento,
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = "Abrindo caderno…",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.textoPrincipal,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun IndicadorZoom(estado: EstadoApp, aoResetar: () -> Unit) {
     val tokens = LocalTokensVisual.current
