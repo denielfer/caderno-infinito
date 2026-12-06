@@ -82,7 +82,7 @@ class Cena(val disp: Long) {
 
     /** A camada [id], ou null se não existe (apagada ou nunca criada). */
     fun camada(id: String): Camada? = camadasMontadas.getOrPut(id) {
-        Camadas.montar(id, temMembros = membros[id].orEmpty().any { elementos[it]?.visivel == true }) { prop ->
+        Camadas.montar(id, temMembros = { membros[id].orEmpty().any { elementos[it]?.visivel == true } }) { prop ->
             meta(Camadas.chave(id, prop))
         }
     }
