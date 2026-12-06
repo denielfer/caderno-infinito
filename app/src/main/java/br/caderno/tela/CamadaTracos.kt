@@ -373,7 +373,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 canvas.concat(tmp)
                 when (el) {
                     is Imagem -> imagens.desenhar(canvas, el)
-                    is Link -> desenhoLink.desenhar(canvas, el, cartaoDe(el))
+                    is Link -> desenhoLink.desenhar(canvas, el, cartaoDe(el), proporcaoDe(tmp))
                     is Visor -> desenharVisorLocal(canvas, el)
                     else -> Unit
                 }
@@ -411,7 +411,17 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         desenhoVisor.desenharFaixa(canvas, v, p)
     }
 
-    private fun matrizDe(el: Elemento) {
+    private val valoresMatriz = FloatArray(9)
+
+    /** Quanto [m] estica na largura em relação à altura (1: igual nos dois eixos). */
+    private fun proporcaoDe(m: Matrix): Float {
+        m.getValues(valoresMatriz)
+        val sx = kotlin.math.hypot(valoresMatriz[Matrix.MSCALE_X], valoresMatriz[Matrix.MSKEW_Y])
+        val sy = kotlin.math.hypot(valoresMatriz[Matrix.MSKEW_X], valoresMatriz[Matrix.MSCALE_Y])
+        return if (sy > 0f) sx / sy else 1f
+    }
+
+        private fun matrizDe(el: Elemento) {
         val tr = el.props.transformacao
         tmp.setValues(floatArrayOf(tr.a, tr.c, tr.e, tr.b, tr.d, tr.f, 0f, 0f, 1f))
     }
@@ -917,7 +927,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 matrizDe(el)
                 canvas.save()
                 canvas.concat(tmp)
-                desenhoLink.desenhar(canvas, el, cartaoDe(el))
+                desenhoLink.desenhar(canvas, el, cartaoDe(el), proporcaoDe(tmp))
                 canvas.restore()
                 return
             }

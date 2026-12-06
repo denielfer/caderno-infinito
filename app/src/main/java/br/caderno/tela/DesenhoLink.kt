@@ -14,6 +14,8 @@ import br.caderno.modelo.CartaoLink
 import br.caderno.modelo.ExibicaoLink
 import br.caderno.modelo.Link
 import br.caderno.modelo.PreviaWeb
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -64,9 +66,24 @@ class DesenhoLink {
     /** Papel escuro (Grafite): o cartão fica escuro também. */
     var escuro = false
 
-    fun desenhar(canvas: Canvas, link: Link, cartao: CartaoLink) {
-        val l = link.largura
-        val a = link.altura
+    /**
+     * Desenha [link] nas coordenadas locais dele. [proporcao] é quanto a transformação do cartão o
+     * estica na largura em relação à altura (esticado pelas alças dos lados): o cartão é desenhado
+     * já com a largura e a altura que ocupa, e a escala da tela fica igual nos dois eixos, então o
+     * texto e a imagem não deformam (a imagem é recortada, o texto refeito).
+     */
+    fun desenhar(canvas: Canvas, link: Link, cartao: CartaoLink, proporcao: Float = 1f) {
+        val r = if (proporcao.isFinite() && proporcao > 0f && abs(proporcao - 1f) > 1e-3f) proporcao else 1f
+        if (r == 1f) return desenharNoTamanho(canvas, cartao, link.largura, link.altura)
+        val ex = max(r, 1f)
+        val ey = max(1f / r, 1f)
+        canvas.save()
+        canvas.scale(1f / ex, 1f / ey)
+        desenharNoTamanho(canvas, cartao, link.largura * ex, link.altura * ey)
+        canvas.restore()
+    }
+
+    private fun desenharNoTamanho(canvas: Canvas, cartao: CartaoLink, l: Float, a: Float) {
         val p = CoresCartaoLink.de(acento, escuro, cartao.valido)
         fundo.color = p.fundo
         profundidade.color = CoresCartaoLink.misturar(p.borda, 0xFF000000.toInt(), if (escuro) 0.45f else 0.15f)

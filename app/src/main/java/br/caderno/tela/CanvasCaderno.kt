@@ -66,6 +66,7 @@ import br.caderno.ui.Fundo
 import br.caderno.ui.ModoBorracha
 import br.caderno.ui.PapelFundo
 import br.caderno.ui.TokensVisual
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -1627,6 +1628,25 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             desenharTracejado(canvas, 4)
 
             val raio = 7.5f * densidade
+            if (sel.lados) {
+                // Meio de cada lado: uma pílula ao longo do lado (estica só na largura ou só na altura).
+                // Num lado curto na tela ela some, para não brigar com os cantos.
+                val m = sel.meiosDosLados(tr)
+                val comp = 9f * densidade
+                val esp = 4.5f * densidade
+                for (j in 0 until 4) {
+                    val ax = viewport.paraTelaX(k[2 * j]); val ay = viewport.paraTelaY(k[2 * j + 1])
+                    val bx = viewport.paraTelaX(k[2 * ((j + 1) % 4)]); val by = viewport.paraTelaY(k[2 * ((j + 1) % 4) + 1])
+                    if (hypot(bx - ax, by - ay) < 56f * densidade) continue
+                    val x = viewport.paraTelaX(m[2 * j]); val y = viewport.paraTelaY(m[2 * j + 1])
+                    canvas.save()
+                    canvas.rotate(Math.toDegrees(atan2(by - ay, bx - ax).toDouble()).toFloat(), x, y)
+                    rectGiro.set(x - comp, y - esp, x + comp, y + esp)
+                    canvas.drawRoundRect(rectGiro, esp, esp, preenchAlcaSombra)
+                    canvas.drawRoundRect(rectGiro, esp, esp, bordaAlca)
+                    canvas.restore()
+                }
+            }
             for (j in 0 until 4) {
                 val x = viewport.paraTelaX(k[2 * j]); val y = viewport.paraTelaY(k[2 * j + 1])
                 canvas.drawCircle(x, y, raio, preenchAlcaSombra)
