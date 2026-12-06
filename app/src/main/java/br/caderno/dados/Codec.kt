@@ -2,6 +2,11 @@ package br.caderno.dados
 
 import br.caderno.modelo.Afim
 import br.caderno.modelo.Camadas
+import br.caderno.modelo.ConteudoTexto
+import br.caderno.modelo.ListaParagrafo
+import br.caderno.modelo.TipoLista
+import br.caderno.modelo.TipoTrecho
+import br.caderno.modelo.Trecho
 import br.caderno.modelo.Dono
 import br.caderno.modelo.Entradas
 import br.caderno.modelo.Estilo
@@ -32,6 +37,11 @@ object Codec {
     const val TIPO_VISOR = 6
     const val TIPO_NA_PAGINA = 7
     const val TIPO_NA_CAMADA = 8
+    const val TIPO_TEXTO = 9
+    const val TIPO_ALTERA_TEXTO = 10
+
+    /** Mais trechos ou itens de lista que isso numa caixa de texto é arquivo estragado. */
+    const val MAX_TRECHOS = 1_000_000
 
     /** Mais páginas que isso num visualizador é arquivo estragado. */
     const val MAX_PAGINAS = 100_000
@@ -72,6 +82,16 @@ object Codec {
                 for ((l, a) in r.paginasPt) { s.f32(l); s.f32(a) }
                 s.f32(r.largura); s.f32(r.altura)
                 props(s, r.props)
+            }
+            is Registro.CriaTexto -> {
+                s.u8(TIPO_TEXTO); versao(s, r.versao); id(s, r.id)
+                s.zz(r.z)
+                conteudo(s, r.conteudo)
+                props(s, r.props)
+            }
+            is Registro.AlteraTexto -> {
+                s.u8(TIPO_ALTERA_TEXTO); versao(s, r.versao); id(s, r.id)
+                conteudo(s, r.conteudo)
             }
             is Registro.NaPagina -> {
                 s.u8(TIPO_NA_PAGINA); versao(s, r.versao); id(s, r.id)
@@ -134,6 +154,16 @@ object Codec {
                 if (!(l > 0f) || !(a > 0f) || l.isInfinite() || a.isInfinite()) throw FormatoInvalido("visualizador ${l}x$a")
                 Registro.CriaVisor(id, v, z, anexo, paginas, l, a, props(e))
             }
+            TIPO_TEXTO -> {
+                val v = versao(e); val id = id(e)
+                val z = e.zz()
+                val c = conteudo(e)
+                Registro.CriaTexto(id, v, z, c, props(e))
+            }
+            TIPO_ALTERA_TEXTO -> {
+                val v = versao(e); val id = id(e)
+                Registro.AlteraTexto(id, v, conteudo(e))
+            }
             TIPO_NA_PAGINA -> {
                 val v = versao(e); val id = id(e)
                 val dono = when (val tem = e.u8()) {
@@ -172,6 +202,41 @@ object Codec {
 
     private fun id(s: Saida, id: IdElemento) { s.i64(id.disp); s.var64(id.n) }
     private fun id(e: Entrada) = IdElemento(e.i64(), e.var64())
+
+    private fun conteudo(s: Saida, c: ConteudoTexto) {
+        s.texto(c.texto)
+        s.f32(c.tamanhoFonte); s.f32(c.larguraMax); s.f32(c.largura); s.f32(c.altura)
+        s.var64(c.trechos.size.toLong())
+        for (t in c.trechos) {
+            s.var64(t.inicio.toLong()); s.var64(t.fim.toLong()); s.u8(t.tipo.codigo); s.i32(t.valor)
+        }
+        s.var64(c.listas.size.toLong())
+        for (l in c.listas) { s.var64(l.inicio.toLong()); s.u8(l.tipo.codigo) }
+    }
+
+    /** Trechos e listas de tipo desconhecido (de uma versão mais nova) são ignorados. */
+    private fun conteudo(e: Entrada): ConteudoTexto {
+        val texto = e.texto()
+        val fonte = e.f32(); val larguraMax = e.f32(); val l = e.f32(); val a = e.f32()
+        for (v in floatArrayOf(fonte, larguraMax, l, a)) if (!(v > 0f) || v.isInfinite()) throw FormatoInvalido("texto com medida $v")
+        val n = e.var64()
+        if (n < 0 || n > MAX_TRECHOS) throw FormatoInvalido("$n trechos")
+        val trechos = ArrayList<Trecho>()
+        repeat(n.toInt()) {
+            val ini = e.var64(); val fim = e.var64(); val tipo = e.u8(); val valor = e.i32()
+            if (ini > fim || fim > texto.length) throw FormatoInvalido("trecho $ini..$fim")
+            TipoTrecho.doCodigo(tipo)?.let { trechos += Trecho(ini.toInt(), fim.toInt(), it, valor) }
+        }
+        val m = e.var64()
+        if (m < 0 || m > MAX_TRECHOS) throw FormatoInvalido("$m listas")
+        val listas = ArrayList<ListaParagrafo>()
+        repeat(m.toInt()) {
+            val ini = e.var64(); val tipo = e.u8()
+            if (ini > texto.length) throw FormatoInvalido("lista em $ini")
+            TipoLista.doCodigo(tipo)?.let { listas += ListaParagrafo(ini.toInt(), it) }
+        }
+        return ConteudoTexto(texto, trechos, listas, fonte, larguraMax, l, a)
+    }
 
     private fun estilo(s: Saida, est: Estilo) {
         s.u8(est.tipo.codigo); s.i32(est.cor); s.f32(est.tamanho); s.f32(est.pressaoMaxima)

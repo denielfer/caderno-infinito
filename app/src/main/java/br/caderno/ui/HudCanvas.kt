@@ -164,6 +164,10 @@ fun IndicadorFerramenta(
                 nome = "Selecionar"
                 subtitulo = null
             }
+            Ferramenta.TEXTO -> {
+                nome = "Texto"
+                subtitulo = "escreva com a caneta"
+            }
         }
 
         Surface(
@@ -194,6 +198,7 @@ fun IndicadorFerramenta(
                             ativo = true,
                         )
                         Ferramenta.LACO -> IconeLaco(Modifier.size(20.dp), ativo = true)
+                        Ferramenta.TEXTO -> IconeTexto(Modifier.size(20.dp), ativo = true)
                     }
                 }
                 Text(

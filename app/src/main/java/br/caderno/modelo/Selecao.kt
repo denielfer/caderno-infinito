@@ -12,7 +12,16 @@ enum class Alca { MOVER, CANTO_NO, CANTO_NE, CANTO_SE, CANTO_SO, LADO_N, LADO_L,
  * crescer junto com os traços. Os cantos redimensionam mantendo a proporção; os meios dos lados
  * ([lados]), só na largura ou só na altura, ao longo dos eixos da própria caixa (girada ou não).
  */
-class Selecao(val ids: List<IdElemento>, val caixa: Retangulo, val lados: Boolean = true) {
+class Selecao(
+    val ids: List<IdElemento>,
+    val caixa: Retangulo,
+    val lados: Boolean = true,
+    /**
+     * Só os meios da esquerda e da direita, e eles mudam a largura em que o texto quebra (uma
+     * caixa de texto sozinha) em vez de esticar.
+     */
+    val soLargura: Boolean = false,
+) {
     var transformacao: Afim = Afim.IDENTIDADE
 
     /** Cantos da caixa transformada: NO, NE, SE, SO (x, y alternados). */
@@ -54,11 +63,29 @@ class Selecao(val ids: List<IdElemento>, val caixa: Retangulo, val lados: Boolea
         if (hypot(x - g[0], y - g[1]) <= tolerancia) return Alca.GIRAR
         val k = cantos()
         val alcas = arrayOf(Alca.CANTO_NO, Alca.CANTO_NE, Alca.CANTO_SE, Alca.CANTO_SO)
+        if (soLargura) {
+            // Caixa de texto de uma linha: os meios ficam colados nos cantos, então vale o mais perto.
+            val m = meiosDosLados()
+            var melhor: Alca? = null
+            var dMelhor = tolerancia
+            for (i in 0 until 4) {
+                val d = hypot(x - k[2 * i], y - k[2 * i + 1])
+                if (d <= dMelhor) { dMelhor = d; melhor = alcas[i] }
+            }
+            for (i in intArrayOf(1, 3)) {
+                val d = hypot(x - m[2 * i], y - m[2 * i + 1])
+                if (d <= dMelhor) { dMelhor = d; melhor = if (i == 1) Alca.LADO_L else Alca.LADO_O }
+            }
+            if (melhor != null) return melhor
+            return if (Geo.dentroDoPoligono(x, y, k)) Alca.MOVER else null
+        }
         for (i in 0 until 4) if (hypot(x - k[2 * i], y - k[2 * i + 1]) <= tolerancia) return alcas[i]
         if (lados) {
             val m = meiosDosLados()
             val ladosAlca = arrayOf(Alca.LADO_N, Alca.LADO_L, Alca.LADO_S, Alca.LADO_O)
-            for (i in 0 until 4) if (hypot(x - m[2 * i], y - m[2 * i + 1]) <= tolerancia) return ladosAlca[i]
+            for (i in 0 until 4) {
+                if (hypot(x - m[2 * i], y - m[2 * i + 1]) <= tolerancia) return ladosAlca[i]
+            }
         }
         if (Geo.dentroDoPoligono(x, y, k)) return Alca.MOVER
         return null
@@ -122,6 +149,8 @@ class Selecao(val ids: List<IdElemento>, val caixa: Retangulo, val lados: Boolea
             var caixa = Retangulo.VAZIO
             for (id in ids) cena.elemento(id)?.takeIf { it.visivel }?.let { caixa = caixa.uniao(it.limitesMundo) }
             if (caixa.vazio) return null
+            // Uma caixa de texto sozinha: os lados mudam a largura da linha.
+            if (ids.size == 1 && cena.elemento(ids[0]) is CaixaTexto) return Selecao(ids, caixa, lados = true, soLargura = true)
             // Um visualizador de PDF esticado deformaria as páginas: com ele, só os cantos.
             return Selecao(ids, caixa, lados = ids.none { cena.elemento(it) is Visor })
         }

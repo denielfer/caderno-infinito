@@ -20,6 +20,9 @@ data class Passo(
 /** Um valor do caderno (Meta) antes e depois, para desfazer (ex.: uma camada apagada). */
 data class PassoMeta(val chave: String, val antes: String, val depois: String)
 
+/** O conteúdo de uma caixa de texto antes e depois, para desfazer. */
+data class PassoTexto(val id: IdElemento, val antes: ConteudoTexto, val depois: ConteudoTexto)
+
 /**
  * Imagem a criar: [largura] x [altura] nas coordenadas locais, posta no mundo por [transformacao];
  * [dono]: a página de visualizador em que ela entra (null = solta no caderno).
@@ -33,7 +36,9 @@ data class NovaImagem(
 )
 
 /** Uma ação do usuário (um traço, uma passada de borracha, um arrasto da seleção). */
-class Comando(val passos: List<Passo>, val metas: List<PassoMeta> = emptyList())
+class Comando(val passos: List<Passo>, val metas: List<PassoMeta> = emptyList(), val textos: List<PassoTexto> = emptyList()) {
+    val ids get() = passos.map { it.id } + textos.map { it.id }
+}
 
 /**
  * Toda edição passa por aqui: cria os registros, aplica na [Cena], manda gravar e guarda o
@@ -140,6 +145,36 @@ class Editor(
         return r.id
     }
 
+    /**
+     * Cria uma caixa de texto por cima de tudo, num passo de desfazer: [conteudo] (já medido),
+     * posta no mundo por [transformacao], com o texto na cor [cor].
+     */
+    fun adicionarTexto(conteudo: ConteudoTexto, transformacao: Afim, cor: Int, dono: Dono? = null): IdElemento {
+        val r = Registro.CriaTexto(
+            id = cena.novoId(), versao = cena.novaVersao(), z = cena.novoZ(),
+            conteudo = conteudo.normalizado(),
+            props = Props(transformacao = transformacao, cor = cor or (0xFF shl 24)),
+        )
+        executar(comDono(listOf(r to dono), camadaAtiva))
+        registrar(listOf(Passo(r.id, r.props.copy(apagado = true), r.props)))
+        return r.id
+    }
+
+    /**
+     * Troca o conteúdo da caixa de texto [id] (e, com [props], também a posição ou a cor) num
+     * passo de desfazer. Não faz nada se nada mudou.
+     */
+    fun editarTexto(id: IdElemento, conteudo: ConteudoTexto, props: Props? = null) {
+        val t = cena.caixaTexto(id)?.takeIf { it.visivel } ?: return
+        val novo = conteudo.normalizado()
+        val textos = if (novo != t.conteudo) listOf(PassoTexto(id, t.conteudo, novo)) else emptyList()
+        val passos = if (props != null && props != t.props) listOf(Passo(id, t.props, props)) else emptyList()
+        if (textos.isEmpty() && passos.isEmpty()) return
+        fecharGrupo()
+        aplicarPassos(passos, depois = true, textos = textos)
+        empilhar(Comando(passos, textos = textos))
+    }
+
     fun apagar(ids: Collection<IdElemento>) {
         val passos = ids.mapNotNull { id ->
             val t = cena.elemento(id)?.takeIf { it.visivel } ?: return@mapNotNull null
@@ -221,15 +256,38 @@ class Editor(
         return saida.toList()
     }
 
-    /** Troca a cor dos traços (imagens e links não têm cor); no marca-texto mantém a transparência que ele já tinha. */
+    /**
+     * Troca a cor dos traços e das caixas de texto (imagens e links não têm cor); no marca-texto
+     * mantém a transparência que ele já tinha. Numa caixa de texto, o texto inteiro fica na cor
+     * nova (os trechos com cor própria perdem a cor).
+     */
     fun recolorir(ids: Collection<IdElemento>, cor: Int) {
-        val passos = ids.mapNotNull { id ->
-            val t = cena.traco(id)?.takeIf { it.visivel } ?: return@mapNotNull null
-            val nova = corParaPincel(t.estilo.tipo, cor, t.props.cor)
-            if (nova == t.props.cor) null else Passo(id, t.props, t.props.copy(cor = nova))
+        val passos = ArrayList<Passo>()
+        val textos = ArrayList<PassoTexto>()
+        for (id in ids) {
+            val el = cena.elemento(id)?.takeIf { it.visivel } ?: continue
+            when (el) {
+                is Traco -> {
+                    val nova = corParaPincel(el.estilo.tipo, cor, el.props.cor)
+                    if (nova != el.props.cor) passos += Passo(id, el.props, el.props.copy(cor = nova))
+                }
+                is CaixaTexto -> {
+                    val nova = cor or (0xFF shl 24)
+                    if (nova != el.props.cor) passos += Passo(id, el.props, el.props.copy(cor = nova))
+                    val semCor = el.conteudo.semCor()
+                    if (semCor != el.conteudo) textos += PassoTexto(id, el.conteudo, semCor)
+                }
+                else -> Unit
+            }
         }
-        aplicarPassos(passos, depois = true)
-        registrar(passos)
+        if (textos.isEmpty()) {
+            aplicarPassos(passos, depois = true)
+            registrar(passos)
+            return
+        }
+        fecharGrupo()
+        aplicarPassos(passos, depois = true, textos = textos)
+        empilhar(Comando(passos, textos = textos))
     }
 
     /** Copia os elementos, com [delta] aplicado às cópias (por cima de tudo). Devolve os ids novos (na mesma ordem). */
@@ -255,6 +313,9 @@ class Editor(
                 is Visor -> Registro.CriaVisor(
                     novoVisor.getValue(t.id), cena.novaVersao(), cena.novoZ(), t.anexo, t.paginasPt,
                     t.largura, t.alturaQuadro, t.props.copy(transformacao = tr),
+                ).let { Triple(it, it.id, it.props) }
+                is CaixaTexto -> Registro.CriaTexto(
+                    cena.novoId(), cena.novaVersao(), cena.novoZ(), t.conteudo, t.props.copy(transformacao = tr),
                 ).let { Triple(it, it.id, it.props) }
             }
         }
@@ -309,19 +370,19 @@ class Editor(
     fun desfazer(): List<IdElemento>? {
         fecharGrupo()
         val c = pilhaDesfazer.removeLastOrNull() ?: return null
-        aplicarPassos(c.passos.asReversed(), depois = false, metas = c.metas.asReversed())
+        aplicarPassos(c.passos.asReversed(), depois = false, metas = c.metas.asReversed(), textos = c.textos.asReversed())
         pilhaRefazer.addLast(c)
         aoMudarHistorico()
-        return c.passos.map { it.id }
+        return c.ids
     }
 
     fun refazer(): List<IdElemento>? {
         fecharGrupo()
         val c = pilhaRefazer.removeLastOrNull() ?: return null
-        aplicarPassos(c.passos, depois = true, metas = c.metas)
+        aplicarPassos(c.passos, depois = true, metas = c.metas, textos = c.textos)
         pilhaDesfazer.addLast(c)
         aoMudarHistorico()
-        return c.passos.map { it.id }
+        return c.ids
     }
 
     private fun criar(estilo: Estilo, entradas: Entradas, tr: Afim, z: Long?, cor: Int) = Registro.Cria(
@@ -333,9 +394,15 @@ class Editor(
         props = Props(transformacao = tr, cor = cor),
     )
 
-    private fun aplicarPassos(passos: List<Passo>, depois: Boolean, metas: List<PassoMeta> = emptyList()) {
-        if (passos.isEmpty() && metas.isEmpty()) return
-        val registros = ArrayList<Registro>(passos.size + metas.size)
+    private fun aplicarPassos(
+        passos: List<Passo>,
+        depois: Boolean,
+        metas: List<PassoMeta> = emptyList(),
+        textos: List<PassoTexto> = emptyList(),
+    ) {
+        if (passos.isEmpty() && metas.isEmpty() && textos.isEmpty()) return
+        val registros = ArrayList<Registro>(passos.size + metas.size + textos.size)
+        for (t in textos) registros += Registro.AlteraTexto(t.id, cena.novaVersao(), if (depois) t.depois else t.antes)
         // Ao refazer, a camada volta a existir antes do que é dela; ao desfazer, some depois.
         if (depois) for (m in metas) registros += Registro.Meta(m.chave, m.depois, cena.novaVersao())
         for (p in passos) {
@@ -366,6 +433,8 @@ class Editor(
         is Registro.CriaImagem -> r.id
         is Registro.CriaLink -> r.id
         is Registro.CriaVisor -> r.id
+        is Registro.CriaTexto -> r.id
+        is Registro.AlteraTexto -> r.id
         is Registro.Altera -> r.id
         is Registro.NaPagina -> r.id
         is Registro.NaCamada -> r.id

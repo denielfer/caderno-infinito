@@ -418,6 +418,39 @@ fun IconeLaco(
     }
 }
 
+/** Ferramenta Texto: um "T" com o cursor piscando ao lado quando ativa. */
+@Composable
+fun IconeTexto(
+    modifier: Modifier = Modifier.size(22.dp),
+    ativo: Boolean = false,
+) {
+    val cor = LocalContentColor.current
+    val tokens = LocalTokensVisual.current
+    val alfaCursor = if (ativo) {
+        val transicao = rememberInfiniteTransition(label = "cursorTexto")
+        val a by transicao.animateFloat(
+            initialValue = 1f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(tween(530, easing = LinearEasing), RepeatMode.Reverse),
+            label = "alfaCursor",
+        )
+        a
+    } else {
+        0f
+    }
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        // Barra de cima e haste do T.
+        drawLine(cor, Offset(4.5f * u, 5f * u), Offset(15.5f * u, 5f * u), 2.2f * u, StrokeCap.Round)
+        drawLine(cor, Offset(10f * u, 5f * u), Offset(10f * u, 19f * u), 2.2f * u, StrokeCap.Round)
+        // Cursor de texto ao lado.
+        val corCursor = (if (ativo) tokens.acento else cor).copy(alpha = if (ativo) 0.35f + 0.65f * alfaCursor else 0.55f)
+        drawLine(corCursor, Offset(18.5f * u, 9f * u), Offset(18.5f * u, 20f * u), 1.6f * u, StrokeCap.Round)
+        drawLine(corCursor, Offset(16.8f * u, 9f * u), Offset(20.2f * u, 9f * u), 1.4f * u, StrokeCap.Round)
+        drawLine(corCursor, Offset(16.8f * u, 20f * u), Offset(20.2f * u, 20f * u), 1.4f * u, StrokeCap.Round)
+    }
+}
+
 @Composable
 fun IconeMenu(modifier: Modifier = Modifier.size(22.dp)) {
     val cor = LocalContentColor.current

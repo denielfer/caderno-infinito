@@ -271,6 +271,22 @@ sealed class Registro {
         val props: Props,
     ) : Registro()
 
+    /**
+     * Cria uma caixa de texto com [conteudo]. Nas coordenadas locais ela ocupa (0, 0)–(largura,
+     * altura) do conteúdo; a posição no mundo vem de [Props.transformacao] e a cor do texto (fora
+     * dos trechos com cor própria) é [Props.cor].
+     */
+    data class CriaTexto(
+        val id: IdElemento,
+        override val versao: Versao,
+        val z: Long,
+        val conteudo: ConteudoTexto,
+        val props: Props,
+    ) : Registro()
+
+    /** Novo conteúdo de uma caixa de texto (registrador LWW por elemento, separado das props). */
+    data class AlteraTexto(val id: IdElemento, override val versao: Versao, val conteudo: ConteudoTexto) : Registro()
+
     /** Põe o elemento [id] numa página de visualizador ([dono]), ou o tira de lá (null). */
     data class NaPagina(val id: IdElemento, override val versao: Versao, val dono: Dono?) : Registro()
 
@@ -321,17 +337,29 @@ class Traco(
     override val limitesLocais: Retangulo = entradas.limites().expandir(max(estilo.meiaLarguraMaxima, 0.5f))
 }
 
-/** Elemento que ocupa um retângulo (0, 0)–([largura], [altura]) nas coordenadas locais: imagem ou link. */
+/**
+ * Elemento que ocupa um retângulo (0, 0)–([largura], [altura]) nas coordenadas locais: imagem,
+ * link, visualizador ou caixa de texto (nesta, o tamanho muda com o conteúdo).
+ */
 sealed class Retangular(
     id: IdElemento,
     z: Long,
-    val largura: Float,
-    val altura: Float,
+    largura: Float,
+    altura: Float,
     props: Props,
     versaoProps: Versao,
     versaoCria: Versao,
 ) : Elemento(id, z, props, versaoProps, versaoCria) {
-    override val limitesLocais = Retangulo(0f, 0f, largura, altura)
+    open val largura: Float = largura
+    open val altura: Float = altura
+
+    private var limitesCache: Retangulo? = null
+    override val limitesLocais: Retangulo
+        get() {
+            val c = limitesCache
+            if (c != null && c.dir == largura && c.base == altura) return c
+            return Retangulo(0f, 0f, largura, altura).also { limitesCache = it }
+        }
 
     /** O ponto (x, y) do mundo cai dentro dele (considerando rotação)? */
     fun contem(x: Float, y: Float): Boolean {
@@ -363,6 +391,28 @@ class Link(
     versaoProps: Versao,
     versaoCria: Versao,
 ) : Retangular(id, z, largura, altura, props, versaoProps, versaoCria)
+
+/**
+ * Caixa de texto: o [conteudo] (que muda, ao contrário do resto do elemento) ocupa
+ * (0, 0)–(largura, altura) medidos do conteúdo.
+ */
+class CaixaTexto(
+    id: IdElemento,
+    z: Long,
+    conteudo: ConteudoTexto,
+    versaoConteudo: Versao,
+    props: Props,
+    versaoProps: Versao,
+    versaoCria: Versao,
+) : Retangular(id, z, conteudo.largura, conteudo.altura, props, versaoProps, versaoCria) {
+    var conteudo: ConteudoTexto = conteudo
+        internal set
+    var versaoConteudo: Versao = versaoConteudo
+        internal set
+
+    override val largura: Float get() = conteudo.largura
+    override val altura: Float get() = conteudo.altura
+}
 
 /** Onde um toque cai num [Visor]. */
 enum class ZonaVisor { FAIXA_ANTERIOR, FAIXA_NUMERO, FAIXA_PROXIMA, BORDA_ANTERIOR, BORDA_PROXIMA, PAGINA }

@@ -7,6 +7,10 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import br.caderno.modelo.TipoTrecho
+import br.caderno.modelo.TipoLista
+import br.caderno.ui.BarraFormatoTexto
+import br.caderno.ui.AcoesTexto
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -130,6 +134,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var gaveta: ComposeView
     private lateinit var botaoSairFoco: ComposeView
     private lateinit var hudZoom: ComposeView
+    /** Barra de formatação da caixa de texto em edição (tela inteira, só os botões pegam toque). */
+    private lateinit var barraTexto: ComposeView
     private lateinit var hudFerramenta: FrameLayout
     private lateinit var faixaLugar: ComposeView
 
@@ -274,6 +280,14 @@ class MainActivity : ComponentActivity() {
         override fun gerarTracosDeTeste(quantidade: Int) = canvas.gerarTracosDeTeste(quantidade)
     }
 
+    private val acoesTexto = object : AcoesTexto {
+        override fun alternar(tipo: TipoTrecho) = canvas.alternarEstiloTexto(tipo)
+        override fun tamanho(passo: Int) = canvas.mudarTamanhoTexto(passo)
+        override fun lista(tipo: TipoLista) = canvas.alternarListaTexto(tipo)
+        override fun escolherCor(x: Float, y: Float) = abrirAnel(x, y, 0, paraSelecao = false, pelaCaneta = false)
+        override fun concluir() = canvas.encerrarEdicaoTexto()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("caderno", Context.MODE_PRIVATE)
@@ -392,6 +406,18 @@ class MainActivity : ComponentActivity() {
                 },
                 FrameLayout.LayoutParams(WRAP, WRAP),
             )
+        }
+
+        barraTexto = ComposeView(this).apply {
+            // Tocar nos botões não pode tirar o foco do campo de texto (o teclado fecharia).
+            isFocusable = false
+            isFocusableInTouchMode = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            setContent {
+                CadernoTema(estado.estiloVisual, estado.modoTema) {
+                    BarraFormatoTexto(estado, acoesTexto)
+                }
+            }
         }
 
         hudZoom = ComposeView(this).apply {
@@ -513,6 +539,7 @@ class MainActivity : ComponentActivity() {
             )
             addView(faixaLugar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             addView(espiadaView, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
+            addView(barraTexto, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(gaveta, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(anel, FrameLayout.LayoutParams(MATCH, MATCH))
         }
@@ -1418,6 +1445,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun aplicarCor(cor: Int) {
+        if (canvas.editandoTexto) {
+            // Com uma caixa de texto aberta, a cor vale para a seleção dela (ou o que vier).
+            estado.escolherCor(cor)
+            canvas.pintarTexto(estado.cor)
+            return
+        }
         if (anelParaSelecao && canvas.temSelecao) {
             canvas.recolorirSelecao(cor)
             return
@@ -1659,6 +1692,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        canvas.encerrarEdicaoTexto()
         modoJogo.restaurar()
         if (::vivo.isInitialized) vivo.pausar()
         salvarViewport()

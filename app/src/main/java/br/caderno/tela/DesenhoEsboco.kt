@@ -35,6 +35,12 @@ sealed class ItemEsboco(
         val bitmap: Bitmap?, val largura: Float, val altura: Float, val pdf: Boolean,
     ) : ItemEsboco(camada, tr, corte)
 
+    /** Caixa de texto: uma barra por linha (esq, topo, dir, base em sequência), na cor do texto. */
+    class Texto(
+        camada: String, tr: Afim, corte: FloatArray?,
+        val barras: FloatArray, val cor: Int,
+    ) : ItemEsboco(camada, tr, corte)
+
     /** Cartão de link (pequeno demais para ler: só a forma e as cores). */
     class Cartao(
         camada: String, tr: Afim, corte: FloatArray?,
@@ -76,6 +82,7 @@ class DesenhoEsboco {
     private val branco = Paint().apply { color = Color.WHITE }
     private val borda = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFC9CED6.toInt() }
     private val cartaoFundo = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textoPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val cartaoBorda = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val caminho = Path()
     private val corte = Path()
@@ -128,6 +135,17 @@ class DesenhoEsboco {
                 if (it.pdf || b == null) {
                     borda.strokeWidth = 1f / pxLocal
                     canvas.drawRect(rect, borda)
+                }
+            }
+            is ItemEsboco.Texto -> {
+                textoPaint.color = it.cor
+                textoPaint.alpha = 0x80
+                var k = 0
+                while (k + 3 < it.barras.size) {
+                    rect.set(it.barras[k], it.barras[k + 1], it.barras[k + 2], it.barras[k + 3])
+                    val r = rect.height() / 2f
+                    canvas.drawRoundRect(rect, r, r, textoPaint)
+                    k += 4
                 }
             }
             is ItemEsboco.Cartao -> {

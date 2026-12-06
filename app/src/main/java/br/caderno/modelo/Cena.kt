@@ -22,6 +22,7 @@ class Cena(val disp: Long) {
     private val listaLinks = ArrayList<Link>()
     private val listaVisores = ArrayList<Visor>()
     private val pendentes = HashMap<IdElemento, Registro.Altera>()
+    private val pendentesTexto = HashMap<IdElemento, Registro.AlteraTexto>()
     private val meta = HashMap<String, Registro.Meta>()
     private val donos = HashMap<IdElemento, Registro.NaPagina>()
     /** Visualizador -> elementos que pertencem a alguma página dele (existindo ou não ainda). */
@@ -66,12 +67,16 @@ class Cena(val disp: Long) {
     fun traco(id: IdElemento): Traco? = elementos[id] as? Traco
     fun imagem(id: IdElemento): Imagem? = elementos[id] as? Imagem
     fun visor(id: IdElemento): Visor? = elementos[id] as? Visor
+    fun caixaTexto(id: IdElemento): CaixaTexto? = elementos[id] as? CaixaTexto
 
     fun meta(chave: String): String? = meta[chave]?.valor
     fun registrosMeta(): Collection<Registro.Meta> = meta.values
 
     /** Alterações de elementos cujo Cria ainda não chegou (de outro aparelho, sincronizando). */
     fun pendentes(): Collection<Registro.Altera> = pendentes.values
+
+    /** Conteúdos de caixas de texto cujo Cria ainda não chegou. */
+    fun pendentesTexto(): Collection<Registro.AlteraTexto> = pendentesTexto.values
 
     /** Os registros de página que valem agora (para a compactação). */
     fun registrosDono(): Collection<Registro.NaPagina> = donos.values
@@ -179,7 +184,11 @@ class Cena(val disp: Long) {
             is Registro.CriaVisor -> aplicarCria(r.id, r.z, r.versao, saida) {
                 Visor(r.id, r.z, r.anexo, r.paginasPt, r.largura, r.altura, r.props, r.versao, r.versao)
             }
+            is Registro.CriaTexto -> aplicarCria(r.id, r.z, r.versao, saida) {
+                CaixaTexto(r.id, r.z, r.conteudo, r.versao, r.props, r.versao, r.versao)
+            }
             is Registro.Altera -> aplicarAltera(r, saida)
+            is Registro.AlteraTexto -> aplicarAlteraTexto(r, saida)
             is Registro.NaPagina -> aplicarNaPagina(r, saida)
             is Registro.NaCamada -> aplicarNaCamada(r, saida)
             is Registro.Meta -> {
@@ -224,6 +233,11 @@ class Cena(val disp: Long) {
             t.props = pend.props
             t.versaoProps = pend.versao
         }
+        val pendTexto = pendentesTexto.remove(id)
+        if (t is CaixaTexto && pendTexto != null && pendTexto.versao > t.versaoConteudo) {
+            t.conteudo = pendTexto.conteudo
+            t.versaoConteudo = pendTexto.versao
+        }
         elementos[id] = t
         entrarNaCamada(id, camadaDe(id))
         if (t is Imagem) listaImagens += t
@@ -250,6 +264,21 @@ class Cena(val disp: Long) {
         t.versaoProps = r.versao
         reindexar(t, sempre = true)?.let { saida += it }
         if (t is Visor) reindexarFilhos(t.id, saida)
+    }
+
+    private fun aplicarAlteraTexto(r: Registro.AlteraTexto, saida: MutableList<Alteracao>) {
+        val el = elementos[r.id]
+        if (el == null) {
+            val p = pendentesTexto[r.id]
+            if (p == null || r.versao > p.versao) pendentesTexto[r.id] = r
+            return
+        }
+        val t = el as? CaixaTexto ?: return
+        if (r.versao <= t.versaoConteudo) return
+        t.conteudo = r.conteudo
+        t.versaoConteudo = r.versao
+        // O desenho muda mesmo com a caixa do mesmo tamanho.
+        reindexar(t, sempre = true)?.let { saida += it }
     }
 
     private fun aplicarNaPagina(r: Registro.NaPagina, saida: MutableList<Alteracao>) {
@@ -344,6 +373,24 @@ class Cena(val disp: Long) {
      * por cima tapa o link). Traços por cima não tapam: escrever sobre o cartão não o desliga.
      */
     fun linkEm(x: Float, y: Float): Link? = retangularEm(x, y) as? Link
+
+    /**
+     * A caixa de texto da camada [camada] no ponto (x, y) do mundo, a mais de cima ali (sem
+     * contar o que estiver por cima dela), com [folga] em unidades do mundo em volta, ou null.
+     */
+    fun caixaTextoEm(x: Float, y: Float, camada: String?, folga: Float = 0f): CaixaTexto? =
+        indice.consultar(Retangulo.centrado(x, y, folga)).mapNotNull { elementos[it] as? CaixaTexto }
+            .filter { (camada == null || camadaDe(it.id) == camada) && cortePermite(it, x, y) && contemComFolga(it, x, y, folga) }
+            .maxByOrNull { chaveDesenho(it) }
+
+    private fun contemComFolga(el: Retangular, x: Float, y: Float, folga: Float): Boolean {
+        val inv = el.props.transformacao.inversa() ?: return false
+        val lx = inv.x(x, y)
+        val ly = inv.y(x, y)
+        // A folga é no mundo: passa para as unidades locais pela escala da transformação.
+        val f = folga / el.props.transformacao.escalaMedia.coerceAtLeast(1e-4f)
+        return lx >= -f && ly >= -f && lx <= el.largura + f && ly <= el.altura + f
+    }
 
     /** O visualizador na tela mais de cima no ponto (x, y) do mundo (página ou faixa), ou null. */
     fun visorEm(x: Float, y: Float): Visor? =

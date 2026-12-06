@@ -11,7 +11,11 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Build
 import android.os.SystemClock
+import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
+import android.view.inputmethod.InputMethodManager
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -43,6 +47,10 @@ import br.caderno.modelo.Camadas
 import br.caderno.modelo.Alca
 import br.caderno.modelo.Alteracao
 import br.caderno.modelo.Borracha
+import br.caderno.modelo.CaixaTexto
+import br.caderno.modelo.ConteudoTexto
+import br.caderno.modelo.TipoLista
+import br.caderno.modelo.TipoTrecho
 import br.caderno.modelo.Editor
 import br.caderno.modelo.Entradas
 import br.caderno.modelo.Estilo
@@ -61,6 +69,7 @@ import br.caderno.modelo.Retangulo
 import br.caderno.modelo.Selecao
 import br.caderno.modelo.TipoPincel
 import br.caderno.ui.EstadoApp
+import br.caderno.ui.EstadoEdicaoTexto
 import br.caderno.ui.Ferramenta
 import br.caderno.ui.Fundo
 import br.caderno.ui.ModoBorracha
@@ -125,8 +134,23 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     /** "Exibir" no menu da seleção: escolher como os links selecionados (ids) mostram o destino. */
     var aoEscolherExibicaoDaSelecao: (List<IdElemento>) -> Unit = {}
 
+    /** A caixa de texto em edição mudou (formato no cursor, tamanho ou lugar), ou a edição acabou. */
+    var aoMudarEdicaoTexto: () -> Unit = {}
+
+    // --- Caixa de texto ---
+    /** A caixa de texto sendo editada (o campo do Android fica por cima do canvas). */
+    private var edicao: EdicaoTexto? = null
+    /** Onde a caneta encostou com a ferramenta Texto (tela): onde nasce a caixa se ela escrever. */
+    private var textoX0 = 0f
+    private var textoY0 = 0f
+    /** O gesto atual começou dentro do campo de texto: vai para ele, não para o canvas. */
+    private var gestoNoCampo = false
+    /** Arrasto de um lado de uma caixa de texto selecionada: muda a largura da linha. */
+    private var alcaLargura = false
+    private var previaTexto: CaixaTexto? = null
+
     // --- Gesto em andamento ---
-    private enum class Acao { NENHUMA, TRACO, BORRACHA, LACO, ALCA, ENGOLIR }
+    private enum class Acao { NENHUMA, TRACO, BORRACHA, LACO, ALCA, ENGOLIR, TEXTO }
     private var acao = Acao.NENHUMA
     private var ponteiroCaneta = -1
     private var tracoAtual: InProgressStrokeId? = null
@@ -191,6 +215,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         addView(sobreposicao, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         camada.aoChegarImagem = { sobreposicao.invalidate() }
         emAndamento.eagerInit()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Teclado abrindo ou fechando: a caixa em edição não pode ficar embaixo dele.
+            setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(insets: WindowInsets, anims: MutableList<WindowInsetsAnimation>) = insets
+                override fun onEnd(animation: WindowInsetsAnimation) { garantirEdicaoVisivel() }
+            })
+        }
         emAndamento.addFinishedStrokesListener(object : InProgressStrokesFinishedListener {
             override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) = aoTerminarTracos(strokes)
         })
@@ -223,6 +254,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Solta o caderno aberto (ao trocar de caderno): até o próximo [conectar], a caneta não desenha. */
     fun desconectar() {
+        encerrarEdicaoTexto()
         fecharEspiada()
         cancelarAnimacaoCamera()
         encerrarSelecao(voltarParaCaneta = false)
@@ -342,11 +374,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
     val podeRefazer get() = editor?.podeRefazer == true
 
     fun desfazer() {
+        encerrarEdicaoTexto()
         encerrarSelecao(voltarParaCaneta = false)
         editor?.desfazer()
     }
 
     fun refazer() {
+        encerrarEdicaoTexto()
         encerrarSelecao(voltarParaCaneta = false)
         editor?.refazer()
     }
@@ -620,6 +654,12 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** A ferramenta mudou pela barra: some com a seleção se não for mais o laço. */
     fun ferramentaMudou() {
+        if (estado.ferramenta != Ferramenta.TEXTO) encerrarEdicaoTexto()
+        if (Build.VERSION.SDK_INT >= 34) {
+            // Com a ferramenta Texto, escrever com a caneta em qualquer ponto do canvas vira texto:
+            // o Android avisa (delegação de escrita) e a caixa nasce onde a caneta encostou.
+            setHandwritingDelegatorCallback(if (estado.ferramenta == Ferramenta.TEXTO) Runnable { escritaComecou() } else null)
+        }
         if (estado.ferramenta != Ferramenta.LACO) encerrarSelecao(voltarParaCaneta = false)
         if (estado.ferramenta != Ferramenta.BORRACHA) cursorBorracha = null
         sobreposicao.invalidate()
@@ -640,6 +680,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         mundoParaTela.postTranslate(viewport.deslocX, viewport.deslocY)
         mundoParaTela.invert(telaParaMundo)
         camada.definirMatriz(mundoParaTela)
+        edicao?.let { it.posicionar(mundoParaTela); avisarEdicao() }
         sobreposicao.invalidate()
     }
 
@@ -648,7 +689,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ eventos
 
-    override fun onInterceptTouchEvent(ev: MotionEvent) = true
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        // Toques dentro do campo de texto em edição vão para ele (cursor, seleção, escrita).
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            gestoNoCampo = edicao?.contem(ev.x, ev.y) == true && ev.getToolType(0) != MotionEvent.TOOL_TYPE_ERASER
+        }
+        return !gestoNoCampo
+    }
     override fun onInterceptHoverEvent(event: MotionEvent) = true
 
     override fun onHoverEvent(e: MotionEvent): Boolean {
@@ -770,6 +817,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val alca = sel.alcaEm(xMundo(x), yMundo(y), tol, DIST_GIRO_DP * densidade / viewport.escala) ?: return false
         acao = Acao.ALCA
         alcaAtiva = alca
+        alcaLargura = sel.soLargura && (alca == Alca.LADO_L || alca == Alca.LADO_O)
+        previaTexto = null
         alcaInicial = sel.transformacao
         alcaX0 = xMundo(x); alcaY0 = yMundo(y)
         deltaVivo = Afim.IDENTIDADE
@@ -805,6 +854,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     /** Seleciona [ids] (vai para o Selecionar). */
     private fun selecionar(ids: List<IdElemento>) {
+        encerrarEdicaoTexto()
         val ed = editor ?: return
         encerrarSelecao(voltarParaCaneta = false)
         val sel = Selecao.de(ed.cena, comFilhosNaTela(ids)) ?: return
@@ -846,6 +896,13 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 apagarAte(xMundo(x), yMundo(y))
                 cursorBorracha = Ponto(x, y)
                 sobreposicao.invalidate()
+            }
+            estado.ferramenta == Ferramenta.TEXTO -> {
+                if (sessao == null || !camadaAtivaEditavel()) { acao = Acao.ENGOLIR; return }
+                // Toque: abre/cria a caixa ao soltar. Escrita: o Android tira o gesto do canvas
+                // (cancela) e chama a delegação, que cria a caixa aqui.
+                acao = Acao.TEXTO
+                textoX0 = x; textoY0 = y
             }
             estado.ferramenta == Ferramenta.LACO -> {
                 if (!camadaAtivaEditavel()) { acao = Acao.ENGOLIR; return }
@@ -918,7 +975,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 Acao.ALCA -> {
                     val sel = selecao ?: return
                     val alca = alcaAtiva ?: return
-                    deltaVivo = sel.delta(alca, alcaInicial, alcaX0, alcaY0, xMundo(e.getX(i)), yMundo(e.getY(i)))
+                    if (alcaLargura) {
+                        previaTexto = previaLargura(alca, xMundo(e.getX(i)) - alcaX0, yMundo(e.getY(i)) - alcaY0)
+                    } else {
+                        deltaVivo = sel.delta(alca, alcaInicial, alcaX0, alcaY0, xMundo(e.getX(i)), yMundo(e.getY(i)))
+                    }
                     sobreposicao.invalidate()
                 }
                 Acao.ENGOLIR -> if (gesto3.apertado) {
@@ -976,6 +1037,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 }
                 Acao.LACO -> terminarLaco()
                 Acao.ALCA -> terminarAlca()
+                Acao.TEXTO -> if (!cancelado) tocarTexto(textoX0, textoY0, pelaCaneta = true)
                 else -> Unit
             }
             acao = Acao.NENHUMA
@@ -990,7 +1052,10 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         } else if (ponteirosNavegacao.remove(id)) {
             // Toque rápido de um dedo: com seleção aberta, encerra a seleção; senão, num link, abre.
             if (id == dedoId && !dedoMexeu && ponteirosNavegacao.isEmpty()) {
-                if (selecao != null) {
+                if (estado.ferramenta == Ferramenta.TEXTO && sessao != null && (edicao != null || camadaAtivaEditavel())) {
+                    cancelarSegurarDedo()
+                    tocarTexto(dedoX, dedoY, pelaCaneta = false)
+                } else if (selecao != null) {
                     encerrarSelecao(voltarParaCaneta = true)
                 } else {
                     val link = editor?.cena?.linkEm(xMundo(dedoX), yMundo(dedoY))
@@ -1018,7 +1083,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 estilosEmAndamento.remove(id)
             }
             Acao.BORRACHA -> { editor?.fecharGrupo(); pressaoBorracha = Float.NaN }
-            Acao.ALCA -> { deltaVivo = Afim.IDENTIDADE; alcaAtiva = null }
+            Acao.ALCA -> { deltaVivo = Afim.IDENTIDADE; alcaAtiva = null; alcaLargura = false; previaTexto = null }
             Acao.LACO -> pontosLaco.clear()
             else -> Unit
         }
@@ -1088,6 +1153,209 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         borrachaX = x; borrachaY = y
     }
 
+    // ------------------------------------------------------------------ caixas de texto
+
+    val editandoTexto get() = edicao != null
+
+    /**
+     * Toque (caneta ou dedo) em (x, y) da tela com a ferramenta Texto: numa caixa, edita ela
+     * (o cursor vai para o toque); fora, encerra a edição aberta ou, sem edição, cria uma caixa.
+     * O dedo abre o teclado; a caneta não (escreve-se na caixa).
+     */
+    private fun tocarTexto(x: Float, y: Float, pelaCaneta: Boolean) {
+        val ed = editor ?: return
+        val atual = edicao
+        val caixa = ed.cena.caixaTextoEm(xMundo(x), yMundo(y), ed.camadaAtiva, folga = 8f * densidade / viewport.escala)
+        if (atual != null && caixa != null && caixa.id == atual.id) {
+            atual.cursorEm(x, y)
+            if (!pelaCaneta) mostrarTeclado(atual)
+            return
+        }
+        if (caixa != null) {
+            encerrarEdicaoTexto()
+            abrirEdicao(caixa, x, y, teclado = !pelaCaneta)
+            return
+        }
+        if (atual != null) {
+            encerrarEdicaoTexto()
+            return
+        }
+        novaCaixa(x, y, teclado = !pelaCaneta, delegada = false)
+    }
+
+    /**
+     * A caneta começou a escrever no canvas com a ferramenta Texto (o Android já tirou o gesto do
+     * canvas e está esperando o campo que vai receber a escrita): numa caixa, edita ela; fora,
+     * cria uma caixa onde a caneta encostou.
+     */
+    private fun escritaComecou() {
+        val ed = editor ?: return
+        if (estado.ferramenta != Ferramenta.TEXTO || !camadaAtivaEditavel()) return
+        val x = textoX0
+        val y = textoY0
+        val caixa = ed.cena.caixaTextoEm(xMundo(x), yMundo(y), ed.camadaAtiva, folga = 8f * densidade / viewport.escala)
+        val atual = edicao
+        if (atual != null && caixa?.id == atual.id && atual.id != null) {
+            atual.cursorEm(x, y)
+            delegar(atual)
+            return
+        }
+        encerrarEdicaoTexto()
+        if (caixa != null) abrirEdicao(caixa, x, y, teclado = false, delegada = true)
+        else novaCaixa(x, y, teclado = false, delegada = true)
+    }
+
+    private fun novaCaixa(x: Float, y: Float, teclado: Boolean, delegada: Boolean) {
+        val ed = editor ?: return
+        val f = estado.tamanhoTexto
+        val xm = xMundo(x)
+        val ym = yMundo(y)
+        // A primeira linha passa pelo ponto do toque (um pouco acima da linha de base).
+        val tr = Afim.translacao(xm - f * 0.1f, ym - f * 0.7f)
+        val conteudo = ConteudoTexto("", tamanhoFonte = f)
+        val e = EdicaoTexto(context, null, conteudo, estado.cor, tr, ed.cena.paginaEm(xm, ym)) { avisarEdicao() }
+        iniciarEdicao(e, teclado, delegada)
+    }
+
+    private fun abrirEdicao(caixa: CaixaTexto, x: Float, y: Float, teclado: Boolean, delegada: Boolean = false) {
+        val ed = editor ?: return
+        camada.ocultar(listOf(caixa.id))
+        val e = EdicaoTexto(context, caixa.id, caixa.conteudo, caixa.props.cor, caixa.props.transformacao, ed.cena.dono(caixa.id)) { avisarEdicao() }
+        iniciarEdicao(e, teclado, delegada)
+        // O cursor vai para o toque depois do primeiro layout (antes disso o campo não tem linhas).
+        e.campo.post { if (edicao === e) e.cursorEm(x, y) }
+    }
+
+    private fun iniciarEdicao(e: EdicaoTexto, teclado: Boolean, delegada: Boolean) {
+        edicao = e
+        e.posicionar(mundoParaTela)
+        if (Build.VERSION.SDK_INT >= 34 && delegada) e.campo.setIsHandwritingDelegate(true)
+        addView(e.campo)
+        e.campo.requestFocus()
+        if (teclado) mostrarTeclado(e)
+        avisarEdicao()
+        sobreposicao.invalidate()
+    }
+
+    /** O campo já aberto passa a receber a escrita que começou fora dele (delegação). */
+    private fun delegar(e: EdicaoTexto) {
+        if (Build.VERSION.SDK_INT < 34) return
+        e.campo.setIsHandwritingDelegate(true)
+        val imm = context.getSystemService(InputMethodManager::class.java) ?: return
+        imm.acceptStylusHandwritingDelegation(e.campo)
+    }
+
+    private fun mostrarTeclado(e: EdicaoTexto) {
+        e.campo.post {
+            if (edicao !== e) return@post
+            e.campo.requestFocus()
+            context.getSystemService(InputMethodManager::class.java)?.showSoftInput(e.campo, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    /**
+     * Grava a caixa em edição e tira o campo: caixa nova só entra se tiver texto; uma caixa que
+     * ficou vazia é apagada. Tudo num passo de desfazer.
+     */
+    fun encerrarEdicaoTexto() {
+        val e = edicao ?: return
+        edicao = null
+        val conteudo = e.conteudo()
+        val imm = context.getSystemService(InputMethodManager::class.java)
+        imm?.hideSoftInputFromWindow(e.campo.windowToken, 0)
+        e.campo.clearFocus()
+        removeView(e.campo)
+        // Sem campo, o teclado não tem o que editar: fecha mesmo se o foco foi parar em outra View.
+        imm?.hideSoftInputFromWindow(windowToken, 0)
+        val ed = editor
+        if (ed != null) {
+            if (e.id == null) {
+                if (!conteudo.vazio) ed.adicionarTexto(conteudo, e.transformacao, e.cor, e.dono)
+            } else {
+                camada.mostrar(listOf(e.id))
+                if (conteudo.vazio) ed.apagar(listOf(e.id)) else ed.editarTexto(e.id, conteudo)
+            }
+        }
+        if (conteudo.vazio.not()) estado.definirTamanhoTexto(e.fonte)
+        avisarEdicao()
+        sobreposicao.invalidate()
+    }
+
+    /** Liga/desliga negrito, itálico, sublinhado ou riscado na caixa em edição. */
+    fun alternarEstiloTexto(tipo: TipoTrecho) { edicao?.alternar(tipo) }
+
+    /** Pinta a seleção da caixa em edição (ou o que for digitado) com [cor]. */
+    fun pintarTexto(cor: Int) { edicao?.pintar(cor) }
+
+    /** Aumenta (+1) ou diminui (-1) a letra: da seleção, ou da caixa inteira sem seleção. */
+    fun mudarTamanhoTexto(passo: Int) {
+        val e = edicao ?: return
+        e.mudarTamanho(passo)?.let { estado.definirTamanhoTexto(it) }
+    }
+
+    fun alternarListaTexto(tipo: TipoLista) { edicao?.alternarLista(tipo) }
+
+    /** O estado da edição para a barra de formatação (caixa em coordenadas da janela). */
+    private fun avisarEdicao() {
+        val e = edicao
+        if (e == null) {
+            estado.edicaoTexto = null
+        } else {
+            val r = e.retanguloTela()
+            val pos = IntArray(2)
+            getLocationInWindow(pos)
+            estado.edicaoTexto = EstadoEdicaoTexto(e.formato(), r.left + pos[0], r.top + pos[1], r.right + pos[0], r.bottom + pos[1])
+            sobreposicao.invalidate()
+            if (teclaAberta()) garantirEdicaoVisivel()
+        }
+        aoMudarEdicaoTexto()
+    }
+
+    private fun teclaAberta(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+    }
+
+    /** Com o teclado aberto, rola o canvas para a caixa em edição ficar acima dele. */
+    private fun garantirEdicaoVisivel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val e = edicao ?: return
+        val raiz = rootView ?: return
+        val ime = rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return
+        if (ime <= 0) return
+        val pos = IntArray(2)
+        getLocationInWindow(pos)
+        val limite = raiz.height - ime - pos[1] - 24f * densidade
+        val r = e.retanguloTela()
+        if (r.bottom <= limite) return
+        // Sobe o necessário, sem tirar o topo da caixa da tela.
+        val dy = max(limite - r.bottom, 16f * densidade - r.top).coerceAtMost(0f)
+        if (dy == 0f) return
+        cancelarAnimacaoCamera()
+        viewport.mover(0f, dy)
+        atualizarMatrizes()
+    }
+
+    /**
+     * A caixa de texto selecionada com o lado [alca] arrastado (dx, dy) no mundo: a largura em
+     * que o texto quebra muda (puxando a esquerda, a caixa anda junto para a direita ficar).
+     */
+    private fun previaLargura(alca: Alca, dx: Float, dy: Float): CaixaTexto? {
+        val sel = selecao ?: return null
+        val c = editor?.cena?.caixaTexto(sel.ids.singleOrNull() ?: return null) ?: return null
+        val tr = c.props.transformacao
+        val inv = tr.inversa() ?: return null
+        // O arrasto nas unidades da caixa (só a parte linear da transformação).
+        val lx = inv.a * dx + inv.c * dy
+        val atual = c.conteudo
+        val base = c.largura
+        val minimo = max(ConteudoTexto.LARGURA_MIN, atual.tamanhoFonte * 1.5f)
+        val nova = (if (alca == Alca.LADO_L) base + lx else base - lx).coerceIn(minimo, ConteudoTexto.LARGURA_MAX)
+        val conteudo = DesenhoTexto.remedir(atual.copy(larguraMax = nova), c.props.cor)
+        val props = if (alca == Alca.LADO_O) c.props.copy(transformacao = tr.apos(Afim.translacao(base - nova, 0f))) else c.props
+        return CaixaTexto(c.id, c.z, conteudo, c.versaoConteudo, props, c.versaoProps, c.versaoCria)
+    }
+
     // ------------------------------------------------------------------ laço e seleção
 
     private fun terminarLaco() {
@@ -1104,6 +1372,17 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     private fun terminarAlca() {
         val sel = selecao ?: return
+        if (alcaLargura) {
+            alcaLargura = false
+            alcaAtiva = null
+            val p = previaTexto ?: return
+            previaTexto = null
+            val ed = editor ?: return
+            ed.editarTexto(p.id, p.conteudo, p.props)
+            // A caixa mudou de tamanho: a seleção passa a ser a caixa nova.
+            selecao = Selecao.de(ed.cena, sel.ids)
+            return
+        }
         val delta = deltaVivo
         deltaVivo = Afim.IDENTIDADE
         alcaAtiva = null
@@ -1489,6 +1768,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 }
             }
             desenharLaco(canvas)
+            edicao?.let { desenharMolduraEdicao(canvas, it) }
             selecao?.let { desenharSelecao(canvas, it, agora) }
             cursorBorracha?.let {
                 val r = diametroBorrachaDp() / 2f * densidade
@@ -1580,6 +1860,22 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             canvas.restoreToCount(salvo)
         }
 
+        private val molduraEdicao = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * densidade }
+
+        /** Moldura em volta da caixa de texto em edição (a área que recebe a escrita). */
+        private fun desenharMolduraEdicao(canvas: Canvas, e: EdicaoTexto) {
+            val c = e.campo
+            if (c.width <= 0) return
+            val folga = 6f * densidade
+            molduraEdicao.color = (corAcento and 0x00FFFFFF) or (0x99 shl 24)
+            canvas.save()
+            canvas.translate(c.left + c.translationX, c.top + c.translationY)
+            canvas.rotate(c.rotation)
+            rectAux.set(-folga, -folga, c.width + folga, c.height + folga)
+            canvas.drawRoundRect(rectAux, 6f * densidade, 6f * densidade, molduraEdicao)
+            canvas.restore()
+        }
+
         private fun desenharLaco(canvas: Canvas) {
             if (pontosLaco.size < 4) return
             caminho.reset()
@@ -1609,11 +1905,18 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             for (i in 0 until k) canvas.drawLine(tracos[4 * i], tracos[4 * i + 1], tracos[4 * i + 2], tracos[4 * i + 3], tracejado)
         }
 
-        private fun desenharSelecao(canvas: Canvas, sel: Selecao, agora: Long) {
+        private fun desenharSelecao(canvas: Canvas, sel: Selecao, agora: Long, semPrevia: Boolean = false) {
             val c = sessao?.cena ?: return
+            val previa = previaTexto
+            if (previa != null && !semPrevia) {
+                // Largura de uma caixa de texto mudando: o texto já quebra na largura nova.
+                camada.desenharElemento(canvas, previa, null)
+                desenharSelecao(canvas, Selecao(sel.ids, previa.limitesMundo, lados = true, soLargura = true), agora, semPrevia = true)
+                return
+            }
             val delta = deltaVivo
             matrizDelta.setValues(floatArrayOf(delta.a, delta.c, delta.e, delta.b, delta.d, delta.f, 0f, 0f, 1f))
-            for (el in sel.ids.mapNotNull { c.elemento(it)?.takeIf { e -> e.visivel } }.sortedBy { c.chaveDesenho(it) }) {
+            if (!semPrevia) for (el in sel.ids.mapNotNull { c.elemento(it)?.takeIf { e -> e.visivel } }.sortedBy { c.chaveDesenho(it) }) {
                 camada.desenharElemento(canvas, el, matrizDelta)
             }
 
@@ -1635,9 +1938,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 val comp = 9f * densidade
                 val esp = 4.5f * densidade
                 for (j in 0 until 4) {
+                    if (sel.soLargura && (j == 0 || j == 2)) continue
                     val ax = viewport.paraTelaX(k[2 * j]); val ay = viewport.paraTelaY(k[2 * j + 1])
                     val bx = viewport.paraTelaX(k[2 * ((j + 1) % 4)]); val by = viewport.paraTelaY(k[2 * ((j + 1) % 4) + 1])
-                    if (hypot(bx - ax, by - ay) < 56f * densidade) continue
+                    // Lado curto: a alça encostaria nos cantos (a da largura do texto fica sempre).
+                    if (!sel.soLargura && hypot(bx - ax, by - ay) < 56f * densidade) continue
                     val x = viewport.paraTelaX(m[2 * j]); val y = viewport.paraTelaY(m[2 * j + 1])
                     canvas.save()
                     canvas.rotate(Math.toDegrees(atan2(by - ay, bx - ax).toDouble()).toFloat(), x, y)

@@ -234,6 +234,13 @@ private fun Itens(
         vertical = vertical,
         descricao = "Selecionar",
     ) { IconeLaco(ativo = lacoAtivo) }
+    val textoAtivo = estado.ferramenta == Ferramenta.TEXTO
+    BotaoBarra(
+        aoTocar = { estado.ferramenta = Ferramenta.TEXTO },
+        selecionado = textoAtivo,
+        vertical = vertical,
+        descricao = "Texto",
+    ) { IconeTexto(ativo = textoAtivo) }
     BotaoInserir(acoes, vertical)
     Separador(vertical)
     BotaoBarra(

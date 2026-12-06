@@ -72,7 +72,7 @@ Notação: `var` = varint LEB128 sem sinal. `zz` = varint zigzag (com sinal). `f
 
 ```
 tipo u8            1 = Cria, 2 = Altera, 3 = Meta, 4 = CriaImagem, 5 = CriaLink, 6 = CriaVisor, 7 = NaPagina,
-                   8 = NaCamada
+                   8 = NaCamada, 9 = CriaTexto, 10 = AlteraTexto
 versão             lamport var, aparelho i64
 
 Cria:   id (aparelho i64, n var)  z zz  estilo  props  entradas
@@ -85,6 +85,8 @@ CriaVisor:  id (aparelho i64, n var)  z zz  anexo texto  n var (1..100000)  [lar
 NaPagina:   id (aparelho i64, n var)  tem u8 (0 = solto, 1 = numa página)
             [visor (aparelho i64, n var)  página var, se tem = 1]
 NaCamada:   id (aparelho i64, n var)  camada texto (id da camada: letras, dígitos, `:`, `_`, `-`; até 40)
+CriaTexto:  id (aparelho i64, n var)  z zz  conteúdo  props
+AlteraTexto: id (aparelho i64, n var)  conteúdo
 
 estilo:   pincel u8 (1 caneta, 2 marcador, 3 marca-texto, 4 lápis, 5 lápis sem pressão)  cor i32 (ARGB)
           tamanho f32 (unidades do mundo)  pressão máxima f32 (sensibilidade)
@@ -93,6 +95,9 @@ props:    flags u8 (bit0 apagado, bit1 tem transformação)  cor i32 (ARGB)
 entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, bit3 unidade)
           ferramenta u8 (0 ?, 1 mouse, 2 dedo, 3 caneta)  [unidade em cm f32, se bit3]  semente i32
           n vezes:  dx zz  dy zz  dt zz  [pressão u16] [inclinação u16] [orientação u16]
+conteúdo: texto  fonte f32  largura máxima f32  largura f32  altura f32
+          n var  [início var  fim var  tipo u8  valor i32] × n           (trechos)
+          m var  [início var  tipo u8] × m                               (itens de lista)
 ```
 
 - **Coordenadas:** 1 unidade do mundo = 1 dp com zoom de 100%. Os pontos ficam nas coordenadas locais do traço. A posição na tela é a transformação de `props` aplicada a eles.
@@ -137,7 +142,12 @@ entradas: n var  flags u8 (bit0 pressão, bit1 inclinação, bit2 orientação, 
   | `apagada` | `1` = a camada sumiu. Apagar uma camada grava isso e um `Altera` apagando cada elemento dela; desfazer grava `0` e os traz de volta. |
 
   Uma camada existe se tem `nome` ou algum elemento, e não está `apagada`. A base sempre existe enquanto não for apagada. Oculta, travada e opacidade valem para o caderno, em todos os aparelhos; qual é a camada ativa fica só no aparelho.
-- **Ordem de desenho:** primeiro a `ordem` da camada; dentro dela, quem tem `z` maior fica por cima, seja traço, marca-texto, imagem, página de PDF ou link. Cada elemento novo recebe um `z` acima de todos os que já existem, então o que entra depois fica por cima na camada dele. Empates se resolvem pelo id.
+- **Caixas de texto** (`CriaTexto`): o texto ocupa (0, 0)–(largura, altura) nas coordenadas locais, com posição, escala e rotação na transformação de `props`, como as imagens. `fonte` é o tamanho da letra em unidades do mundo. O texto quebra linha em `largura máxima`; `largura` e `altura` são o tamanho que ele ocupou (o app mede ao gravar), para saber onde a caixa cai sem montar o texto. A `cor` de props é a cor do texto todo.
+  - **Trechos:** formatação de um pedaço do texto, de `início` (incluído) a `fim` (excluído), contados em unidades UTF-16. Tipos: 1 negrito, 2 itálico, 3 sublinhado, 4 riscado, 5 cor (`valor` = ARGB, por cima da cor de props), 6 tamanho (`valor` = % da `fonte`, 10 a 1000). O `valor` dos tipos 1 a 4 é 0. Trechos podem se sobrepor.
+  - **Itens de lista:** o parágrafo que começa em `início` é um item: 1 marcador (•), 2 numerado (1., 2., … contando os itens numerados seguidos). Quem lê ignora trecho ou item de tipo desconhecido, para versões futuras poderem acrescentar tipos.
+  - **Edição** (`AlteraTexto`): troca o conteúdo inteiro. É um registrador LWW por elemento, separado das props (mover a caixa grava `Altera`, mudar o texto grava `AlteraTexto`), e pode chegar antes do `CriaTexto`; a cena guarda e aplica quando ele chegar. Mudar a largura pelo lado da seleção também grava um `AlteraTexto` (largura máxima nova), e mais um `Altera` se a caixa andou.
+  - Recolorir uma caixa muda a `cor` de props e tira os trechos de cor. A borracha não apaga texto; seleciona-se e apaga.
+- **Ordem de desenho:** primeiro a `ordem` da camada; dentro dela, quem tem `z` maior fica por cima, seja traço, marca-texto, imagem, página de PDF, link ou texto. Cada elemento novo recebe um `z` acima de todos os que já existem, então o que entra depois fica por cima na camada dele. Empates se resolvem pelo id.
 
 ### Árvore de pastas e cadernos (fase 2)
 

@@ -1,5 +1,6 @@
 package br.caderno.dados
 
+import br.caderno.modelo.CaixaTexto
 import br.caderno.modelo.Cena
 import br.caderno.modelo.Imagem
 import br.caderno.modelo.Link
@@ -189,13 +190,19 @@ object Compactacao {
                     is Imagem -> Registro.CriaImagem(t.id, t.versaoCria, t.z, t.fonte, t.largura, t.altura, t.props)
                     is Link -> Registro.CriaLink(t.id, t.versaoCria, t.z, t.destino, t.largura, t.altura, t.props)
                     is Visor -> Registro.CriaVisor(t.id, t.versaoCria, t.z, t.anexo, t.paginasPt, t.largura, t.alturaQuadro, t.props)
+                    // O conteúdo de agora; se um AlteraTexto mais novo o trocou, ele vem logo abaixo e vence.
+                    is CaixaTexto -> Registro.CriaTexto(t.id, t.versaoCria, t.z, t.conteudo, t.props)
                 }
+            }
+            if (t is CaixaTexto && t.versaoConteudo.disp == disp && t.versaoConteudo != t.versaoCria) {
+                saida += Registro.AlteraTexto(t.id, t.versaoConteudo, t.conteudo)
             }
             if (t.versaoProps.disp == disp && t.versaoProps != t.versaoCria) {
                 saida += Registro.Altera(t.id, t.versaoProps, t.props)
             }
         }
         for (p in cena.pendentes()) if (p.versao.disp == disp) saida += p
+        for (p in cena.pendentesTexto()) if (p.versao.disp == disp) saida += p
         for (m in cena.registrosMeta()) if (m.versao.disp == disp) saida += m
         for (d in cena.registrosDono()) if (d.versao.disp == disp) saida += d
         for (c in cena.registrosCamada()) if (c.versao.disp == disp) saida += c

@@ -14,6 +14,7 @@
   - `Selecao`: caixa e alças de movimento, escala, estiramento e rotação.
   - `Posicionamento`: onde e com que tamanho entram imagens, páginas de PDF e cartões de link.
   - `Destino`: texto do destino de um link e `CartaoLink`.
+  - `TextoRico`: conteúdo de uma caixa de texto (texto, trechos de formatação e itens de lista).
   - `ExibicaoLink` e `EmbedVivo`: modos de exibição e player de cada site para o modo vivo.
   - `PreviaWeb` e `ExtratorPrevia`: prévia gravada em `Meta`, parser de HTML/oEmbed e provedores conhecidos.
   - `Arvore` e `EdicaoArvore`: pastas, cadernos, mãe efetiva, ciclos e lixeira.
@@ -35,11 +36,13 @@
   - `CamadaTracos`: blocos de 1024 unidades com `RenderNode`, *culling*, composição por camada e miniaturas.
   - `Tinta`: conversão de traços para o Jetpack Ink.
   - `DesenhoLink`, `CacheMiniaturas`, `Fotografo`, `DesenhoVisor` e `VivoNoCartao`.
+  - `DesenhoTexto` (spans e `StaticLayout` das caixas de texto, com cache por elemento) e `EdicaoTexto` (o `EditText` posto sobre a caixa enquanto ela é editada: listas, estilos pendentes e escrita à mão delegada pela caneta no Android 14+).
   - `NivelImagem` e `CacheImagens`: carregamento em dois níveis (`BitmapRegionDecoder` e `PdfRenderer`).
 - `ui/` — interface em Jetpack Compose:
   - `BarraFerramentas` (4 posições: topo, flutuante, coluna esquerda ou direita) e `DialogoAjustes`.
   - `AnelDeCoresView`, `GeometriaAnel`, `GeometriaSubCores` e `TonsDeCor`.
   - `EstadoApp`, `PainelCamadas`, `GavetaArvore` e `SecaoCopiaPc`.
+  - `BarraFormatoTexto`: barra de negrito, cor, tamanho e listas da caixa em edição.
   - `HistoricoVisitas`, `FaixaEscolherLugar`, `DialogosLink`, `DialogoExibicaoLink`, `EspiadaLink` e `DialogoPagina`.
 
 ## Renderização e desempenho

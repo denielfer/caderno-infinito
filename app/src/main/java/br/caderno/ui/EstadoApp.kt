@@ -12,7 +12,7 @@ import br.caderno.tela.AtalhoBotao
 import br.caderno.tela.AtalhosCaneta
 import br.caderno.tela.BotoesCaneta
 
-enum class Ferramenta { CANETA, BORRACHA, LACO }
+enum class Ferramenta { CANETA, BORRACHA, LACO, TEXTO }
 
 enum class ModoBorracha(val rotulo: String) { INTEIRO("Traço inteiro"), PARCIAL("Parcial") }
 
@@ -138,6 +138,21 @@ class EstadoApp(private val prefs: SharedPreferences) {
     /** Diâmetro da borracha em dp (na tela, não muda com o zoom). Com [borrachaPelaPressao], é o máximo. */
     var tamanhoBorracha by mutableStateOf(prefs.getFloat("tam_borracha", 24f))
         private set
+
+    /** Tamanho da letra das caixas de texto novas (unidades do mundo). */
+    var tamanhoTexto by mutableStateOf(prefs.getFloat("tam_texto", br.caderno.modelo.ConteudoTexto.TAMANHO_PADRAO))
+        private set
+
+    fun definirTamanhoTexto(v: Float) {
+        tamanhoTexto = v
+        prefs.edit().putFloat("tam_texto", v).apply()
+    }
+
+    /**
+     * Caixa de texto em edição: o que está ligado no cursor e onde fica a caixa na janela (para a
+     * barra de formatação), ou null sem edição.
+     */
+    var edicaoTexto by mutableStateOf<EstadoEdicaoTexto?>(null)
 
     /** O tamanho da borracha cresce com a pressão da caneta (ver Borracha.diametroPelaPressao). */
     var borrachaPelaPressao by mutableStateOf(prefs.getBoolean("borracha_pressao", false))
@@ -345,3 +360,12 @@ class EstadoApp(private val prefs: SharedPreferences) {
         val FAIXA_BORRACHA = 4f..80f
     }
 }
+
+/** A caixa de texto em edição, para a barra de formatação: formato no cursor e caixa na janela (px). */
+data class EstadoEdicaoTexto(
+    val formato: br.caderno.tela.FormatoTexto,
+    val esq: Float,
+    val topo: Float,
+    val dir: Float,
+    val base: Float,
+)
