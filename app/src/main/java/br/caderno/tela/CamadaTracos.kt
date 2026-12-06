@@ -43,9 +43,10 @@ import kotlin.math.min
  * (tiles) de [TAM_BLOCO] unidades do mundo.
  *
  * Com zoom normal, cada bloco tem uma lista de desenho (RenderNode) por camada, gravada uma vez e
- * reaproveitada no pan e no zoom: a opacidade da camada é o alfa do nó (mudar não regrava nada)
- * e só a camada que mudou é regravada. Depois de um zoom grande, os blocos são regravados aos
- * poucos (um orçamento por quadro, do centro para fora), para não travar um quadro inteiro.
+ * reaproveitada no pan e no zoom: camadas translúcidas são compostas com `saveLayerAlpha` no
+ * canvas já escalado (mudar a opacidade não regrava nada) e só a camada que mudou é regravada.
+ * Depois de um zoom grande, os blocos são regravados aos poucos (um orçamento por quadro, do
+ * centro para fora), para não travar um quadro inteiro.
  *
  * Com o zoom muito afastado ([NivelDetalhe]), os blocos viram imagens desenhadas em segundo plano
  * com o traço simplificado ([DesenhoEsboco]): o custo deixa de crescer com o número de traços.
@@ -433,6 +434,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     private class PedidoZoom(val no: No, val area: Retangulo, val camada: String)
 
     private val pedidosZoom = ArrayList<PedidoZoom>()
+    private val nosCamada = ArrayList<RenderNode>()
 
     private fun desenharVetores(canvas: Canvas, c: Cena, visivel: Retangulo) {
         val camadas = c.camadas
@@ -469,18 +471,51 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
             if (feitos < pedidosZoom.size) postInvalidateOnAnimation()
             pedidosZoom.clear()
         }
-        // 3) Compõe: camada por camada, cada nó com a opacidade da camada.
+        // 3) Compõe: camada por camada. Sem usar node.alpha porque o HWUI promove RenderNode com
+        // alpha < 1 (e sobreposição) para um RenderLayer no tamanho em unidades do mundo
+        // (1024x1024 px, ignorando mundoParaTela), rasterizando em 1 px/dp e esticando na tela.
+        // saveLayerAlpha no canvas já escalado aloca o buffer na resolução física da tela, sem
+        // regravar nenhum nó e sem costuras entre blocos.
         var desenhados = 0
-        for (ty in ty0..ty1) for (tx in tx0..tx1) {
-            val b = blocos[chave(tx, ty)] ?: continue
-            if (b.nos.isEmpty()) continue
-            for (cam in camadas) {
-                if (cam.oculta || cam.opacidade <= 0f) continue
-                val no = b.nos[cam.id] ?: continue
-                if (no.vazio) continue
-                no.node.alpha = cam.opacidade
-                canvas.drawRenderNode(no.node)
-                desenhados++
+        for (cam in camadas) {
+            if (cam.oculta || cam.opacidade <= 0f) continue
+            val alfa = (cam.opacidade * 255f + 0.5f).toInt().coerceIn(0, 255)
+            if (alfa <= 0) continue
+            if (alfa == 255) {
+                for (ty in ty0..ty1) for (tx in tx0..tx1) {
+                    val no = blocos[chave(tx, ty)]?.nos?.get(cam.id) ?: continue
+                    if (no.vazio) continue
+                    canvas.drawRenderNode(no.node)
+                    desenhados++
+                }
+            } else {
+                nosCamada.clear()
+                var esq = Float.POSITIVE_INFINITY
+                var topo = Float.POSITIVE_INFINITY
+                var dir = Float.NEGATIVE_INFINITY
+                var base = Float.NEGATIVE_INFINITY
+                for (ty in ty0..ty1) for (tx in tx0..tx1) {
+                    val no = blocos[chave(tx, ty)]?.nos?.get(cam.id) ?: continue
+                    if (no.vazio) continue
+                    nosCamada += no.node
+                    esq = min(esq, tx * TAM_BLOCO)
+                    topo = min(topo, ty * TAM_BLOCO)
+                    dir = max(dir, (tx + 1) * TAM_BLOCO)
+                    base = max(base, (ty + 1) * TAM_BLOCO)
+                }
+                if (nosCamada.isNotEmpty()) {
+                    val l = max(esq, visivel.esq)
+                    val t = max(topo, visivel.topo)
+                    val r = min(dir, visivel.dir)
+                    val b = min(base, visivel.base)
+                    if (l < r && t < b) {
+                        val salvo = canvas.saveLayerAlpha(l, t, r, b, alfa)
+                        for (node in nosCamada) canvas.drawRenderNode(node)
+                        canvas.restoreToCount(salvo)
+                        desenhados += nosCamada.size
+                    }
+                    nosCamada.clear()
+                }
             }
         }
         blocosDesenhados = desenhados
@@ -504,7 +539,6 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 No(RenderNode("bloco").apply {
                     setPosition(area.esq.toInt(), area.topo.toInt(), area.dir.toInt(), area.base.toInt())
                     clipToBounds = true
-                    setHasOverlappingRendering(true)
                 })
             }
             if (no.sujo || no.vazio || !no.node.hasDisplayList()) gravarLista(no, area, lista)
@@ -679,15 +713,20 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         // Os vetores que ainda estão gravados (a passagem do zoom normal para o afastado).
         if (nivel > 2) return
         val camadas = c.camadas
-        for (by in bloco(area.topo) until bloco(area.base)) for (bx in bloco(area.esq) until bloco(area.dir)) {
-            val b = blocos[chave(bx, by)] ?: continue
-            for (cam in camadas) {
-                if (cam.oculta || cam.opacidade <= 0f) continue
-                val no = b.nos[cam.id] ?: continue
+        val bx0 = bloco(area.esq); val bx1 = bloco(area.dir)
+        val by0 = bloco(area.topo); val by1 = bloco(area.base)
+        for (cam in camadas) {
+            if (cam.oculta || cam.opacidade <= 0f) continue
+            val alfa = (cam.opacidade * 255f + 0.5f).toInt().coerceIn(0, 255)
+            if (alfa <= 0) continue
+            var salvo = -1
+            for (by in by0 until by1) for (bx in bx0 until bx1) {
+                val no = blocos[chave(bx, by)]?.nos?.get(cam.id) ?: continue
                 if (no.vazio || no.sujo || !no.node.hasDisplayList()) continue
-                no.node.alpha = cam.opacidade
+                if (alfa < 255 && salvo < 0) salvo = canvas.saveLayerAlpha(area.esq, area.topo, area.dir, area.base, alfa)
                 canvas.drawRenderNode(no.node)
             }
+            if (salvo >= 0) canvas.restoreToCount(salvo)
         }
     }
 
