@@ -62,6 +62,47 @@ data class ConteudoTexto(
     fun semCor() = copy(trechos = trechos.filter { it.tipo != TipoTrecho.COR })
 
     /**
+     * Devolve o conteúdo sem os caracteres nos [intervalos] (índices em [texto]), ajustando
+     * trechos de estilo e listas de parágrafo. As dimensões continuam as antigas até remedir.
+     */
+    fun removerIntervalos(intervalos: List<IntRange>): ConteudoTexto {
+        val n = texto.length
+        if (n == 0 || intervalos.isEmpty()) return this
+        val rem = BooleanArray(n)
+        var algum = false
+        for (r in intervalos) {
+            val a = r.first.coerceIn(0, n)
+            val b = (r.last + 1).coerceIn(0, n)
+            for (i in a until b) if (!rem[i]) { rem[i] = true; algum = true }
+        }
+        if (!algum) return this
+        val mapa = IntArray(n + 1)
+        val sb = StringBuilder(n)
+        for (i in 0 until n) {
+            mapa[i] = sb.length
+            if (!rem[i]) sb.append(texto[i])
+        }
+        mapa[n] = sb.length
+        val novosTrechos = trechos.mapNotNull { t ->
+            val ni = mapa[t.inicio.coerceIn(0, n)]
+            val nf = mapa[t.fim.coerceIn(0, n)]
+            if (nf > ni) t.copy(inicio = ni, fim = nf) else null
+        }
+        val novoTexto = sb.toString()
+        val novasListas = listas.mapNotNull { l ->
+            val ini = l.inicio
+            if (ini !in 0..n) return@mapNotNull null
+            val fimPar = fimDoParagrafo(texto, ini)
+            val temCharVivo = (ini until fimPar).any { !rem[it] }
+            val naoSumiuInteiro = temCharVivo || fimPar == n || !rem[fimPar]
+            val novoIni = mapa[ini]
+            val comecoDeParagrafo = novoIni == 0 || novoTexto[novoIni - 1] == '\n'
+            if (comecoDeParagrafo && naoSumiuInteiro) l.copy(inicio = novoIni) else null
+        }
+        return copy(texto = novoTexto, trechos = novosTrechos, listas = novasListas).normalizado()
+    }
+
+    /**
      * Cópia com trechos e listas dentro do texto, sem trechos vazios, listas só em começo de
      * parágrafo (sem repetir), tamanhos positivos e finitos. É o que vai para o arquivo.
      */
@@ -96,6 +137,17 @@ data class ConteudoTexto(
         const val TAMANHO_TRECHO_MIN = 10
         const val TAMANHO_TRECHO_MAX = 1000
 
+        /**
+         * Transformação inicial de uma caixa nova tocada em ([xm], [ym]) no mundo, com fonte [fonte]
+         * (em dp na tela) no zoom atual [zoomRelativo] (1 = 100%). A escala 1/[zoomRelativo] mantém o
+         * tamanho visual constante na tela ao criar: zoom aproximado gera letra menor no caderno, e
+         * zoom afastado gera letra maior.
+         */
+        fun transformacaoNova(xm: Float, ym: Float, fonte: Float, zoomRelativo: Float): Afim {
+            val s = 1f / zoomRelativo.coerceAtLeast(1e-4f)
+            return Afim(a = s, d = s, e = xm - fonte * s * 0.1f, f = ym - fonte * s * 0.7f)
+        }
+
         /** Onde começa cada parágrafo de [texto] (sempre inclui o 0). */
         fun inicioDosParagrafos(texto: String): List<Int> {
             val saida = arrayListOf(0)
@@ -127,6 +179,22 @@ data class ConteudoTexto(
             for (ini in inicioDosParagrafos(texto)) {
                 if (tipoEm[ini] == TipoLista.NUMERADA) { n++; saida[ini] = n } else n = 0
             }
+            return saida
+        }
+
+        /** Agrupa posições verdadeiras seguidas de [marcados] em intervalos [inicio..fim]. */
+        fun intervalosMarcados(marcados: BooleanArray): List<IntRange> {
+            val saida = ArrayList<IntRange>()
+            var ini = -1
+            for (i in marcados.indices) {
+                if (marcados[i]) {
+                    if (ini < 0) ini = i
+                } else if (ini >= 0) {
+                    saida += ini until i
+                    ini = -1
+                }
+            }
+            if (ini >= 0) saida += ini until marcados.size
             return saida
         }
     }

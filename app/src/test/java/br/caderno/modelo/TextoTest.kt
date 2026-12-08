@@ -186,4 +186,123 @@ class TextoTest {
         val doLog = Cena(Aux.DISP_A).apply { aplicarTodos(gravados) }
         assertEquals("dois", doLog.caixaTexto(id)!!.conteudo.texto)
     }
+
+    @Test
+    fun transformacaoNovaAdaptaAoZoom() {
+        val f = 24f
+        assertEquals(
+            Afim.translacao(100f - f * 0.1f, 200f - f * 0.7f),
+            ConteudoTexto.transformacaoNova(100f, 200f, f, zoomRelativo = 1f),
+        )
+        val zoomIn = ConteudoTexto.transformacaoNova(100f, 200f, f, zoomRelativo = 2f)
+        assertEquals(0.5f, zoomIn.escalaMedia, 1e-4f)
+        assertEquals(100f, zoomIn.x(f * 0.1f, f * 0.7f), 1e-4f)
+        assertEquals(200f, zoomIn.y(f * 0.1f, f * 0.7f), 1e-4f)
+
+        val zoomOut = ConteudoTexto.transformacaoNova(100f, 200f, f, zoomRelativo = 0.25f)
+        assertEquals(4f, zoomOut.escalaMedia, 1e-4f)
+        assertEquals(100f, zoomOut.x(f * 0.1f, f * 0.7f), 1e-4f)
+        assertEquals(200f, zoomOut.y(f * 0.1f, f * 0.7f), 1e-4f)
+    }
+
+    @Test
+    fun borrachaApagaTextoNosDoisModosRespeitandoCamadaETransformacao() {
+        val ed = Aux.editor()
+        val tr = Afim.translacao(100f, 50f).apos(Afim.escala(2f, 0f, 0f)).apos(Afim.rotacao(Math.PI.toFloat() / 2f, 0f, 0f))
+        // Largura 80, altura 60; girada 90° e escalada 2x vai de x=-20..100, y=50..210.
+        val id = ed.adicionarTexto(conteudo(largura = 80f, altura = 60f), tr, 0xFF000000.toInt())
+
+        // Fora da caixa e em outra camada não apaga.
+        assertTrue(Borracha.atingidos(ed.cena, 200f, 200f, 10f).isEmpty())
+        assertTrue(Borracha.atingidos(ed.cena, 50f, 100f, 5f, camada = "outra").isEmpty())
+        assertEquals(0, ed.apagarParcial(50f, 100f, 5f, camada = "outra"))
+        assertTrue(ed.cena.caixaTexto(id)!!.visivel)
+
+        // Borracha de traço inteiro encontra a caixa tocada.
+        assertEquals(listOf(id), Borracha.atingidos(ed.cena, 50f, 100f, 5f, camada = Camadas.BASE))
+
+        // Borracha parcial sem cortador apaga a caixa inteira e o desfazer traz de volta.
+        assertEquals(1, ed.apagarParcial(50f, 100f, 5f, camada = Camadas.BASE))
+        assertFalse(ed.cena.caixaTexto(id)!!.visivel)
+        ed.desfazer()
+        assertTrue(ed.cena.caixaTexto(id)!!.visivel)
+    }
+
+    @Test
+    fun removerIntervalosAjustaTrechosEListas() {
+        val c = ConteudoTexto(
+            texto = "Olá😀\nmundo\nfim",
+            trechos = listOf(Trecho(0, 5, TipoTrecho.NEGRITO), Trecho(6, 11, TipoTrecho.ITALICO)),
+            listas = listOf(ListaParagrafo(6, TipoLista.NUMERADA), ListaParagrafo(12, TipoLista.MARCADOR)),
+        )
+        // Remove "lá😀" (1..4) e a quebra entre "mundo" e "fim" (11..11): "O\nmundofim".
+        val reduzido = c.removerIntervalos(listOf(1..4, 11..11))
+        assertEquals("O\nmundofim", reduzido.texto)
+        assertEquals(listOf(Trecho(0, 1, TipoTrecho.NEGRITO), Trecho(2, 7, TipoTrecho.ITALICO)), reduzido.trechos)
+        // Lista de "mundo" (agora em 2) continua; a de "fim" (que se juntou a "mundo") deixa de ser começo de parágrafo.
+        assertEquals(listOf(ListaParagrafo(2, TipoLista.NUMERADA)), reduzido.listas)
+
+        // Apagar o parágrafo inteiro "mundo\n" (6..11) remove o marcador dele e mantém a lista de "fim" (que vira 6).
+        val semSegundo = c.removerIntervalos(listOf(6..11))
+        assertEquals("Olá😀\nfim", semSegundo.texto)
+        assertEquals(listOf(ListaParagrafo(6, TipoLista.MARCADOR)), semSegundo.listas)
+    }
+
+    @Test
+    fun apagarParcialPorCaractereEmGrupoDesfazERefazNumPasso() {
+        val ed = Aux.editor()
+        val id = ed.adicionarTexto(conteudo("abcd", largura = 80f, altura = 40f), Afim.IDENTIDADE, 0xFF000000.toInt())
+
+        ed.abrirGrupo()
+        assertEquals(1, ed.apagarParcial(10f, 10f, 5f) { t, _, _, _ -> t.conteudo.removerIntervalos(listOf(1..1)) })
+        assertEquals("acd", ed.cena.caixaTexto(id)!!.conteudo.texto)
+        assertEquals(1, ed.apagarParcial(10f, 10f, 5f) { t, _, _, _ -> t.conteudo.removerIntervalos(listOf(1..1)) })
+        assertEquals("ad", ed.cena.caixaTexto(id)!!.conteudo.texto)
+        ed.fecharGrupo()
+
+        // Um único desfazer volta para "abcd"; um refazer volta para "ad".
+        ed.desfazer()
+        assertEquals("abcd", ed.cena.caixaTexto(id)!!.conteudo.texto)
+        ed.refazer()
+        assertEquals("ad", ed.cena.caixaTexto(id)!!.conteudo.texto)
+
+        // Quando não sobra texto, a caixa é apagada; desfazer restaura ela com "ad".
+        assertEquals(1, ed.apagarParcial(10f, 10f, 5f) { t, _, _, _ -> t.conteudo.removerIntervalos(listOf(0..1)) })
+        assertFalse(ed.cena.caixaTexto(id)!!.visivel)
+        ed.desfazer()
+        assertTrue(ed.cena.caixaTexto(id)!!.visivel)
+        assertEquals("ad", ed.cena.caixaTexto(id)!!.conteudo.texto)
+    }
+
+    @Test
+    fun intervalosMarcadosEEdicaoEmGrupoComTraco() {
+        assertTrue(ConteudoTexto.intervalosMarcados(BooleanArray(0)).isEmpty())
+        assertTrue(ConteudoTexto.intervalosMarcados(booleanArrayOf(false, false)).isEmpty())
+        assertEquals(listOf(0..0), ConteudoTexto.intervalosMarcados(booleanArrayOf(true, false)))
+        assertEquals(
+            listOf(1..2, 4..5),
+            ConteudoTexto.intervalosMarcados(booleanArrayOf(false, true, true, false, true, true)),
+        )
+
+        val ed = Aux.editor()
+        val traco = ed.adicionar(Aux.CANETA, Aux.linha(0f, 100f))
+        val texto = ed.adicionarTexto(conteudo("abcd", largura = 80f, altura = 40f), Afim.translacao(0f, 100f), 0xFF000000.toInt())
+
+        ed.abrirGrupo()
+        assertEquals(1, ed.apagarParcial(50f, 0f, 10f))
+        ed.editarTexto(texto, ed.cena.caixaTexto(texto)!!.conteudo.removerIntervalos(listOf(1..2)))
+        ed.fecharGrupo()
+
+        assertFalse(ed.cena.traco(traco)!!.visivel)
+        assertEquals("ad", ed.cena.caixaTexto(texto)!!.conteudo.texto)
+
+        // Um único desfazer restaura tanto o traço cortado quanto os caracteres apagados.
+        ed.desfazer()
+        assertTrue(ed.cena.traco(traco)!!.visivel)
+        assertEquals("abcd", ed.cena.caixaTexto(texto)!!.conteudo.texto)
+
+        ed.refazer()
+        assertFalse(ed.cena.traco(traco)!!.visivel)
+        assertEquals("ad", ed.cena.caixaTexto(texto)!!.conteudo.texto)
+    }
 }

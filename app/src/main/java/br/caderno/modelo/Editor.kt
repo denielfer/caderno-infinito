@@ -54,6 +54,7 @@ class Editor(
     private val pilhaDesfazer = ArrayDeque<Comando>()
     private val pilhaRefazer = ArrayDeque<Comando>()
     private var grupo: MutableList<Passo>? = null
+    private var grupoTextos: MutableList<PassoTexto>? = null
 
     /** Chamado quando podeDesfazer/podeRefazer podem ter mudado. */
     var aoMudarHistorico: () -> Unit = {}
@@ -69,13 +70,18 @@ class Editor(
 
     /** Junta as edições até [fecharGrupo] num só passo de desfazer (ex.: uma passada da borracha). */
     fun abrirGrupo() {
-        if (grupo == null) grupo = ArrayList()
+        if (grupo == null) {
+            grupo = ArrayList()
+            grupoTextos = ArrayList()
+        }
     }
 
     fun fecharGrupo() {
         val g = grupo ?: return
+        val gt = grupoTextos ?: emptyList()
         grupo = null
-        if (g.isNotEmpty()) empilhar(Comando(g))
+        grupoTextos = null
+        if (g.isNotEmpty() || gt.isNotEmpty()) empilhar(Comando(g, textos = gt))
     }
 
     /** Cria um traço; com [dono], ele pertence àquela página de visualizador. */
@@ -170,9 +176,8 @@ class Editor(
         val textos = if (novo != t.conteudo) listOf(PassoTexto(id, t.conteudo, novo)) else emptyList()
         val passos = if (props != null && props != t.props) listOf(Passo(id, t.props, props)) else emptyList()
         if (textos.isEmpty() && passos.isEmpty()) return
-        fecharGrupo()
         aplicarPassos(passos, depois = true, textos = textos)
-        empilhar(Comando(passos, textos = textos))
+        registrar(passos, textos)
     }
 
     fun apagar(ids: Collection<IdElemento>) {
@@ -193,36 +198,68 @@ class Editor(
     }
 
     /**
-     * Borracha parcial num ponto do mundo: os traços tocados viram pedaços (na mesma camada).
-     * Com [camada], só os traços dela. Devolve quantos traços mudaram.
+     * Borracha parcial num ponto do mundo: os traços tocados viram pedaços (na mesma camada), e
+     * caixas de texto tocadas são cortadas por [cortarTexto] (ou apagadas inteiras, se null).
+     * Com [camada], só os elementos dela. Devolve quantos elementos mudaram.
      */
-    fun apagarParcial(x: Float, y: Float, raio: Float, camada: String? = null): Int {
+    fun apagarParcial(
+        x: Float,
+        y: Float,
+        raio: Float,
+        camada: String? = null,
+        cortarTexto: ((CaixaTexto, Float, Float, Float) -> ConteudoTexto?)? = null,
+    ): Int {
         val ids = cena.indice.consultar(Retangulo.centrado(x, y, raio))
         var mudaram = 0
         // Tudo o que este ponto cortou vai num só lote (uma aplicação, uma gravação).
         val passos = ArrayList<Passo>()
+        val textos = ArrayList<PassoTexto>()
         val registros = ArrayList<Registro>()
         for (id in ids.sorted()) {
-            val t = cena.traco(id) ?: continue
+            val el = cena.elemento(id)?.takeIf { it.visivel } ?: continue
             if (camada != null && cena.camadaDe(id) != camada) continue
             // O que é de uma página só se apaga onde se vê (dentro dela).
-            if (!cena.cortePermite(t, x, y)) continue
-            val pedacos = Borracha.cortar(t, x, y, raio) ?: continue
-            val dono = cena.dono(id)
-            val camadaDoTraco = cena.camadaDe(id)
-            mudaram++
-            passos += Passo(id, t.props, t.props.copy(apagado = true))
-            registros += Registro.Altera(id, cena.novaVersao(), t.props.copy(apagado = true))
-            for (p in pedacos) {
-                val r = criar(t.estilo, p, t.props.transformacao, t.z, t.props.cor)
-                registros += r
-                if (dono != null) registros += Registro.NaPagina(r.id, cena.novaVersao(), dono)
-                if (camadaDoTraco != Camadas.BASE) registros += Registro.NaCamada(r.id, cena.novaVersao(), camadaDoTraco)
-                passos += Passo(r.id, r.props.copy(apagado = true), r.props)
+            if (!cena.cortePermite(el, x, y)) continue
+            when (el) {
+                is Traco -> {
+                    val pedacos = Borracha.cortar(el, x, y, raio) ?: continue
+                    val dono = cena.dono(id)
+                    val camadaDoTraco = cena.camadaDe(id)
+                    mudaram++
+                    passos += Passo(id, el.props, el.props.copy(apagado = true))
+                    registros += Registro.Altera(id, cena.novaVersao(), el.props.copy(apagado = true))
+                    for (p in pedacos) {
+                        val r = criar(el.estilo, p, el.props.transformacao, el.z, el.props.cor)
+                        registros += r
+                        if (dono != null) registros += Registro.NaPagina(r.id, cena.novaVersao(), dono)
+                        if (camadaDoTraco != Camadas.BASE) registros += Registro.NaCamada(r.id, cena.novaVersao(), camadaDoTraco)
+                        passos += Passo(r.id, r.props.copy(apagado = true), r.props)
+                    }
+                }
+                is CaixaTexto -> {
+                    if (!Borracha.toca(el, x, y, raio)) continue
+                    if (cortarTexto == null) {
+                        mudaram++
+                        passos += Passo(id, el.props, el.props.copy(apagado = true))
+                        registros += Registro.Altera(id, cena.novaVersao(), el.props.copy(apagado = true))
+                    } else {
+                        val novo = cortarTexto(el, x, y, raio)?.normalizado() ?: continue
+                        if (novo == el.conteudo) continue
+                        mudaram++
+                        if (novo.vazio) {
+                            passos += Passo(id, el.props, el.props.copy(apagado = true))
+                            registros += Registro.Altera(id, cena.novaVersao(), el.props.copy(apagado = true))
+                        } else {
+                            textos += PassoTexto(id, el.conteudo, novo)
+                            registros += Registro.AlteraTexto(id, cena.novaVersao(), novo)
+                        }
+                    }
+                }
+                else -> continue
             }
         }
         executar(registros)
-        registrar(passos)
+        registrar(passos, textos)
         return mudaram
     }
 
@@ -450,10 +487,15 @@ class Editor(
         if (cena.versaoCamadas != versaoCamadas) aoMudarCamadas()
     }
 
-    private fun registrar(passos: List<Passo>) {
-        if (passos.isEmpty()) return
+    private fun registrar(passos: List<Passo>, textos: List<PassoTexto> = emptyList()) {
+        if (passos.isEmpty() && textos.isEmpty()) return
         val g = grupo
-        if (g != null) g += passos else empilhar(Comando(passos))
+        if (g != null) {
+            g += passos
+            grupoTextos?.addAll(textos)
+        } else {
+            empilhar(Comando(passos, textos = textos))
+        }
     }
 
     // ------------------------------------------------------------------ camadas

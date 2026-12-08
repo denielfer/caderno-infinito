@@ -139,7 +139,7 @@ class EstadoApp(private val prefs: SharedPreferences) {
     var tamanhoBorracha by mutableStateOf(prefs.getFloat("tam_borracha", 24f))
         private set
 
-    /** Tamanho da letra das caixas de texto novas (unidades do mundo). */
+    /** Tamanho da letra das caixas de texto novas (dp na tela; a escala da caixa acompanha o zoom ao criar). */
     var tamanhoTexto by mutableStateOf(prefs.getFloat("tam_texto", br.caderno.modelo.ConteudoTexto.TAMANHO_PADRAO))
         private set
 

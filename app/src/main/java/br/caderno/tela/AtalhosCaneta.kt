@@ -16,6 +16,7 @@ enum class AcaoBotao(val codigo: String, val rotulo: String, val soSegurando: Bo
     PINCEL_ANTERIOR("pincel_anterior", "Pincel anterior"),
     PROXIMO_TAMANHO("tamanho_seguinte", "Próximo tamanho da ponta"),
     SELECIONAR("selecionar", "Selecionar (liga/desliga)"),
+    TEXTO("texto", "Texto (liga/desliga)"),
     DESFAZER("desfazer", "Desfazer"),
     REFAZER("refazer", "Refazer"),
     CORES("cores", "Anel de cores", soSegurando = true),
@@ -53,13 +54,13 @@ data class AtalhosCaneta(val porBotao: Map<Botao, AtalhoBotao>) {
 
     companion object {
         /**
-         * Padrão (pedido do usuário em 2026-12-05):
-         * - de baixo: clique liga/desliga a borracha; segurar passa ao próximo pincel;
+         * Padrão (pedido do usuário em 2026-12-05; atualizado em 2026-12-08):
+         * - de baixo: clique liga/desliga a borracha; segurar liga/desliga o Texto;
          * - de cima: clique passa ao próximo tamanho da ponta; segurar abre o anel de cores;
          * - curto (3): clique liga/desliga o Selecionar; segurar e subir/descer muda o tamanho.
          */
         val PADRAO: Map<Botao, AtalhoBotao> = mapOf(
-            Botao.PRIMARIO to AtalhoBotao(AcaoBotao.BORRACHA, AcaoBotao.PROXIMO_PINCEL),
+            Botao.PRIMARIO to AtalhoBotao(AcaoBotao.BORRACHA, AcaoBotao.TEXTO),
             Botao.SECUNDARIO to AtalhoBotao(AcaoBotao.PROXIMO_TAMANHO, AcaoBotao.CORES),
             Botao.TERCEIRO to AtalhoBotao(AcaoBotao.SELECIONAR, AcaoBotao.TAMANHO_DESLIZANDO),
         )

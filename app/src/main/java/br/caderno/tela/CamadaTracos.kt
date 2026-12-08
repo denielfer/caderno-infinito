@@ -389,6 +389,43 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         if (cortou) canvas.restore()
     }
 
+    private val pincelDestaqueTexto = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    /**
+     * Desenha uma caixa de texto com prévia de exclusão parcial (retângulos de destaque nos
+     * caracteres marcados + [layout] já esmaecido/riscado), respeitando opacidade da camada e
+     * recorte de página.
+     */
+    fun desenharTextoMarcado(
+        canvas: Canvas,
+        el: CaixaTexto,
+        layout: android.text.Layout,
+        retangulos: List<RectF>,
+        corDestaque: Int,
+    ) {
+        val alfa = ((cena?.opacidade(el) ?: 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val salvoAlfa = if (alfa < 255) canvas.saveLayerAlpha(null, alfa) else -1
+        val c = cena
+        val v = c?.visorQueCorta(el)
+        if (v != null) {
+            canvas.save()
+            val k = v.cantosPagina(c.dono(el.id)!!.pagina)
+            mundoParaTela.mapPoints(k)
+            recortar(canvas, k, corte)
+        }
+        matrizDe(el)
+        tmp.postConcat(mundoParaTela)
+        canvas.save()
+        canvas.concat(tmp)
+        pincelDestaqueTexto.color = (corDestaque and 0x00FFFFFF) or (0x24 shl 24)
+        val raio = el.conteudo.tamanhoFonte * 0.14f
+        for (r in retangulos) canvas.drawRoundRect(r, raio, raio, pincelDestaqueTexto)
+        layout.draw(canvas)
+        canvas.restore()
+        if (v != null) canvas.restore()
+        if (salvoAlfa >= 0) canvas.restoreToCount(salvoAlfa)
+    }
+
     /** A página aberta de [v] como imagem, posta no mundo onde ela aparece. */
     private fun paginaComoImagem(v: Visor): Imagem {
         val c = cena!!

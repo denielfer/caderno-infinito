@@ -73,7 +73,7 @@ class EdicaoTexto(
         private set
 
     /** Pixels de tela por unidade local da caixa (zoom x escala da caixa). */
-    private var escalaTela = 1f
+    private var escalaTela = 0f
     private val inverso = Matrix()
     private val ponto = FloatArray(2)
 
