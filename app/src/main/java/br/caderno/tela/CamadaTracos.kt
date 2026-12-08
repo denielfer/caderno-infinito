@@ -17,6 +17,7 @@ import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import br.caderno.Viewport
 import br.caderno.dados.Diagnostico
 import br.caderno.dados.Anexos
+import br.caderno.modelo.CaixaTexto
 import br.caderno.modelo.Cena
 import br.caderno.modelo.Afim
 import br.caderno.modelo.Elemento
@@ -67,6 +68,9 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     /** O que o cartão de um link mostra (o nome do destino vem da árvore, que muda sem o caderno mudar). */
     var cartaoDe: (Link) -> CartaoLink = { CartaoLink(CartaoLink.Icone.QUEBRADO, "", "", false) }
     private val desenhoLink = DesenhoLink()
+
+    /** Layouts das caixas de texto (refeitos quando o conteúdo muda). */
+    val textos = CacheLayoutsTexto()
     private val desenhoVisor = DesenhoVisor()
     private val corte = Path()
 
@@ -228,6 +232,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
     /** Troca o caderno desenhado; [novaTinta] vem já com as malhas preparadas no carregamento. */
     fun definirCena(c: Cena?, novaTinta: CacheTinta = CacheTinta(), anexos: Anexos? = null) {
         imagens.fechar()
+        textos.limpar()
         cena = c
         tinta = novaTinta
         imagens = CacheImagens(
@@ -365,7 +370,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
         }
         when (el) {
             is Traco -> desenharTraco(canvas, el, extraMundo)
-            is Imagem, is Link, is Visor -> {
+            is Imagem, is Link, is Visor, is CaixaTexto -> {
                 matrizDe(el)
                 if (extraMundo != null) tmp.postConcat(extraMundo)
                 tmp.postConcat(mundoParaTela)
@@ -375,6 +380,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                     is Imagem -> imagens.desenhar(canvas, el)
                     is Link -> desenhoLink.desenhar(canvas, el, cartaoDe(el), proporcaoDe(tmp))
                     is Visor -> desenharVisorLocal(canvas, el)
+                    is CaixaTexto -> textos.de(el).draw(canvas)
                     else -> Unit
                 }
                 canvas.restore()
@@ -836,6 +842,7 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                     val pagina = paginaComoImagem(el)
                     ItemEsboco.Figura(camada, pagina.props.transformacao, null, imagens.baseDe(pagina), pagina.largura, pagina.altura, true)
                 }
+                is CaixaTexto -> ItemEsboco.Texto(camada, el.props.transformacao, corte, DesenhoTexto.barras(textos.de(el)), el.props.cor)
             }
         }
         return saida
@@ -936,6 +943,14 @@ class CamadaTracos(context: Context, private val viewport: Viewport) : View(cont
                 canvas.save()
                 canvas.concat(tmp)
                 desenharVisorLocal(canvas, el)
+                canvas.restore()
+                return
+            }
+            is CaixaTexto -> {
+                matrizDe(el)
+                canvas.save()
+                canvas.concat(tmp)
+                textos.de(el).draw(canvas)
                 canvas.restore()
                 return
             }
