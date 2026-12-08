@@ -10,7 +10,7 @@ class AtalhosCanetaTest {
     @Test
     fun padraoPedido() {
         val a = AtalhosCaneta.PADRAO_TODOS
-        assertEquals(AtalhoBotao(AcaoBotao.BORRACHA, AcaoBotao.PROXIMO_PINCEL), a.de(Botao.PRIMARIO))
+        assertEquals(AtalhoBotao(AcaoBotao.BORRACHA, AcaoBotao.TEXTO), a.de(Botao.PRIMARIO))
         assertEquals(AtalhoBotao(AcaoBotao.PROXIMO_TAMANHO, AcaoBotao.CORES), a.de(Botao.SECUNDARIO))
         assertEquals(AtalhoBotao(AcaoBotao.SELECIONAR, AcaoBotao.TAMANHO_DESLIZANDO), a.de(Botao.TERCEIRO))
         assertTrue(a.ehPadrao)
@@ -23,7 +23,9 @@ class AtalhosCanetaTest {
 
     @Test
     fun idaEVolta() {
-        val a = AtalhosCaneta.PADRAO_TODOS.com(Botao.SECUNDARIO, AtalhoBotao(AcaoBotao.DESFAZER, AcaoBotao.SELECIONAR))
+        val a = AtalhosCaneta.PADRAO_TODOS
+            .com(Botao.SECUNDARIO, AtalhoBotao(AcaoBotao.DESFAZER, AcaoBotao.SELECIONAR))
+            .com(Botao.TERCEIRO, AtalhoBotao(AcaoBotao.TEXTO, AcaoBotao.BORRACHA))
         val gravado = Botao.entries.associate { AtalhosCaneta.chave(it) to a.de(it).codificar() }
         val lido = AtalhosCaneta.ler { gravado[it] }
         assertEquals(a, lido)
@@ -44,6 +46,8 @@ class AtalhosCanetaTest {
     fun listasDeEscolha() {
         assertFalse(AcaoBotao.CORES in AcaoBotao.PARA_CLIQUE)
         assertFalse(AcaoBotao.TAMANHO_DESLIZANDO in AcaoBotao.PARA_CLIQUE)
+        assertTrue(AcaoBotao.TEXTO in AcaoBotao.PARA_CLIQUE)
+        assertTrue(AcaoBotao.TEXTO in AcaoBotao.PARA_SEGURAR)
         assertTrue(AcaoBotao.entries.all { it in AcaoBotao.PARA_SEGURAR })
         // Códigos únicos (são o que fica gravado).
         assertEquals(AcaoBotao.entries.size, AcaoBotao.entries.map { it.codigo }.toSet().size)

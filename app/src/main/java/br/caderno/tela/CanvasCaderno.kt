@@ -889,7 +889,9 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         when {
             usandoBorracha(tipo) -> {
                 if (!camadaAtivaEditavel()) { acao = Acao.ENGOLIR; return }
+                encerrarEdicaoTexto()
                 acao = Acao.BORRACHA
+                limparTextosMarcados()
                 editor?.abrirGrupo()
                 borrachaX = Float.NaN
                 pressaoBorracha = e.getPressure(i)
@@ -1031,6 +1033,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                     }
                 }
                 Acao.BORRACHA -> {
+                    if (cancelado) limparTextosMarcados() else aplicarTextosMarcados()
                     editor?.fecharGrupo()
                     pressaoBorracha = Float.NaN
                     cursorBorracha = if (estado.ferramenta == Ferramenta.BORRACHA) Ponto(e.x, e.y) else null
@@ -1082,7 +1085,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
                 if (e != null) emAndamento.cancelStroke(id, e)
                 estilosEmAndamento.remove(id)
             }
-            Acao.BORRACHA -> { editor?.fecharGrupo(); pressaoBorracha = Float.NaN }
+            Acao.BORRACHA -> { limparTextosMarcados(); editor?.fecharGrupo(); pressaoBorracha = Float.NaN }
             Acao.ALCA -> { deltaVivo = Afim.IDENTIDADE; alcaAtiva = null; alcaLargura = false; previaTexto = null }
             Acao.LACO -> pontosLaco.clear()
             else -> Unit
@@ -1121,6 +1124,15 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
 
     // ------------------------------------------------------------------ borracha
 
+    private class MarcacaoTexto(
+        val caixa: CaixaTexto,
+        val layoutBase: android.text.Layout,
+        val marcados: BooleanArray,
+        var layoutMarcado: android.text.StaticLayout,
+        var retangulos: List<RectF>,
+    )
+    private val textosMarcados = LinkedHashMap<IdElemento, MarcacaoTexto>()
+
     /** Pressão do ponto da borracha sendo aplicado agora (para o tamanho pela pressão); NaN = pairando. */
     private var pressaoBorracha = Float.NaN
         set(v) { field = v; if (!v.isNaN()) registrarPressao(v) }
@@ -1144,13 +1156,60 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             val px = x0 + (x - x0) * f
             val py = y0 + (y - y0) * f
             if (estado.modoBorracha == ModoBorracha.PARCIAL) {
-                ed.apagarParcial(px, py, r, ed.camadaAtiva)
+                ed.apagarParcial(px, py, r, ed.camadaAtiva) { caixa, cx, cy, cr ->
+                    marcarTextoParaApagar(caixa, cx, cy, cr)
+                    null
+                }
             } else {
                 val ids = Borracha.atingidos(ed.cena, px, py, r, ed.camadaAtiva)
                 if (ids.isNotEmpty()) ed.apagar(ids)
             }
         }
         borrachaX = x; borrachaY = y
+    }
+
+    private fun marcarTextoParaApagar(caixa: CaixaTexto, x: Float, y: Float, raio: Float) {
+        val existente = textosMarcados[caixa.id]
+        val layoutBase = existente?.layoutBase ?: camada.textos.de(caixa)
+        val marcados = existente?.marcados ?: BooleanArray(caixa.conteudo.texto.length)
+        if (!DesenhoTexto.marcarCaracteres(caixa, x, y, raio, layoutBase, marcados)) return
+        val (layoutMarcado, retangulos) = DesenhoTexto.layoutMarcado(caixa, marcados, sobreposicao.corPerigoAtual)
+        if (existente == null) {
+            camada.ocultar(listOf(caixa.id))
+            textosMarcados[caixa.id] = MarcacaoTexto(caixa, layoutBase, marcados, layoutMarcado, retangulos)
+        } else {
+            existente.layoutMarcado = layoutMarcado
+            existente.retangulos = retangulos
+        }
+        sobreposicao.invalidate()
+    }
+
+    private fun aplicarTextosMarcados() {
+        if (textosMarcados.isEmpty()) return
+        val ed = editor
+        val lista = textosMarcados.values.toList()
+        textosMarcados.clear()
+        val ids = lista.map { it.caixa.id }
+        if (ed != null) {
+            for (m in lista) {
+                val intervalos = ConteudoTexto.intervalosMarcados(m.marcados)
+                if (intervalos.isEmpty()) continue
+                val reduzido = m.caixa.conteudo.removerIntervalos(intervalos)
+                if (reduzido == m.caixa.conteudo) continue
+                if (reduzido.vazio) ed.apagar(listOf(m.caixa.id))
+                else ed.editarTexto(m.caixa.id, DesenhoTexto.remedir(reduzido, m.caixa.props.cor))
+            }
+        }
+        camada.mostrar(ids)
+        sobreposicao.invalidate()
+    }
+
+    private fun limparTextosMarcados() {
+        if (textosMarcados.isEmpty()) return
+        val ids = textosMarcados.keys.toList()
+        textosMarcados.clear()
+        camada.mostrar(ids)
+        sobreposicao.invalidate()
     }
 
     // ------------------------------------------------------------------ caixas de texto
@@ -1210,8 +1269,8 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         val f = estado.tamanhoTexto
         val xm = xMundo(x)
         val ym = yMundo(y)
-        // A primeira linha passa pelo ponto do toque (um pouco acima da linha de base).
-        val tr = Afim.translacao(xm - f * 0.1f, ym - f * 0.7f)
+        // A primeira linha passa pelo ponto do toque; a escala acompanha o zoom para manter o tamanho visual (f dp).
+        val tr = ConteudoTexto.transformacaoNova(xm, ym, f, viewport.zoomRelativo)
         val conteudo = ConteudoTexto("", tamanhoFonte = f)
         val e = EdicaoTexto(context, null, conteudo, estado.cor, tr, ed.cena.paginaEm(xm, ym)) { avisarEdicao() }
         iniciarEdicao(e, teclado, delegada)
@@ -1504,6 +1563,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             AcaoBotao.PINCEL_ANTERIOR -> trocarPincel(-1)
             AcaoBotao.PROXIMO_TAMANHO -> proximoTamanho()
             AcaoBotao.SELECIONAR -> alternarSelecionar()
+            AcaoBotao.TEXTO -> alternarTexto()
             AcaoBotao.DESFAZER -> desfazer()
             AcaoBotao.REFAZER -> refazer()
         }
@@ -1568,6 +1628,19 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         encerrarSelecao(voltarParaCaneta = false)
         estado.ferramenta = Ferramenta.LACO
         cursorBorracha = null
+    }
+
+    private fun alternarTexto() {
+        if (acao != Acao.NENHUMA) return
+        if (estado.ferramenta == Ferramenta.TEXTO) {
+            encerrarEdicaoTexto()
+            estado.ferramenta = Ferramenta.CANETA
+        } else {
+            encerrarSelecao(voltarParaCaneta = false)
+            estado.ferramenta = Ferramenta.TEXTO
+            cursorBorracha = null
+        }
+        ferramentaMudou()
     }
 
     /** Clique nos botões da caneta: o pincel seguinte (1) ou anterior (-1) do ciclo. */
@@ -1649,6 +1722,7 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
         private var corBorda = 0xFFE6E4DC.toInt()
         private var corTexto = 0xFF18181B.toInt()
         private var corPerigo = 0xFFDC2626.toInt()
+        val corPerigoAtual get() = corPerigo
         private var raioMenu = 22f * densidade
         private var raioCard = 20f * densidade
 
@@ -1770,6 +1844,11 @@ class CanvasCaderno(context: Context, private val estado: EstadoApp) : FrameLayo
             desenharLaco(canvas)
             edicao?.let { desenharMolduraEdicao(canvas, it) }
             selecao?.let { desenharSelecao(canvas, it, agora) }
+            if (textosMarcados.isNotEmpty()) {
+                for (m in textosMarcados.values) {
+                    camada.desenharTextoMarcado(canvas, m.caixa, m.layoutMarcado, m.retangulos, corPerigo)
+                }
+            }
             cursorBorracha?.let {
                 val r = diametroBorrachaDp() / 2f * densidade
                 canvas.drawCircle(it.x, it.y, r, borrachaPreench)

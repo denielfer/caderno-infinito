@@ -24,14 +24,26 @@ object Borracha {
         return escolhido * (FRACAO_MINIMA + (1f - FRACAO_MINIMA) * p)
     }
 
-    /** Traços visíveis que o círculo toca (borracha de traço inteiro). */
+    /** Traços e caixas de texto visíveis que o círculo toca (borracha de traço inteiro). */
     fun atingidos(cena: Cena, x: Float, y: Float, raio: Float, camada: String? = null): List<IdElemento> =
         cena.indice.consultar(Retangulo.centrado(x, y, raio)).filter { id ->
-            val t = cena.traco(id) ?: return@filter false
+            val el = cena.elemento(id)?.takeIf { it.visivel } ?: return@filter false
             if (camada != null && cena.camadaDe(id) != camada) return@filter false
             // O que é de uma página só se apaga onde se vê (dentro dela).
-            cena.cortePermite(t, x, y) && toca(t, x, y, raio)
+            if (!cena.cortePermite(el, x, y)) return@filter false
+            when (el) {
+                is Traco -> toca(el, x, y, raio)
+                is CaixaTexto -> toca(el, x, y, raio)
+                else -> false
+            }
         }
+
+    fun toca(t: CaixaTexto, x: Float, y: Float, raio: Float): Boolean {
+        val (lx, ly, lr) = paraLocal(t, x, y, raio) ?: return false
+        val px = lx.coerceIn(0f, t.largura)
+        val py = ly.coerceIn(0f, t.altura)
+        return hypot(lx - px, ly - py) <= lr
+    }
 
     fun toca(t: Traco, x: Float, y: Float, raio: Float): Boolean {
         val local = paraLocal(t, x, y, raio) ?: return false
@@ -88,13 +100,13 @@ object Borracha {
         return pedacos
     }
 
-    private data class Local(val x: Float, val y: Float, val raio: Float)
+    data class PontoLocal(val x: Float, val y: Float, val raio: Float)
 
-    private fun paraLocal(t: Traco, x: Float, y: Float, raio: Float): Local? {
-        val tr = t.props.transformacao
-        if (tr.identidade) return Local(x, y, raio)
+    fun paraLocal(el: Elemento, x: Float, y: Float, raio: Float): PontoLocal? {
+        val tr = el.props.transformacao
+        if (tr.identidade) return PontoLocal(x, y, raio)
         val inv = tr.inversa() ?: return null
-        return Local(inv.x(x, y), inv.y(x, y), raio / tr.escalaMedia)
+        return PontoLocal(inv.x(x, y), inv.y(x, y), raio / tr.escalaMedia)
     }
 
     /** Lista de amostras que cresce: as originais mais as interpoladas. */

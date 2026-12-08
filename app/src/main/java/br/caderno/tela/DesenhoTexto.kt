@@ -2,6 +2,7 @@ package br.caderno.tela
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.Spannable
@@ -15,6 +16,7 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
+import br.caderno.modelo.Borracha
 import br.caderno.modelo.CaixaTexto
 import br.caderno.modelo.ConteudoTexto
 import br.caderno.modelo.IdElemento
@@ -22,8 +24,11 @@ import br.caderno.modelo.ListaParagrafo
 import br.caderno.modelo.TipoLista
 import br.caderno.modelo.TipoTrecho
 import br.caderno.modelo.Trecho
+import java.text.BreakIterator
 import kotlin.math.ceil
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 
 // Spans próprios: só eles viram trechos no arquivo (os do teclado, como o sublinhado da palavra
 // sendo composta, ficam de fora).
@@ -233,6 +238,125 @@ object DesenhoTexto {
             saida[k++] = esq; saida[k++] = topo + h * 0.3f; saida[k++] = dir; saida[k++] = base - h * 0.2f
         }
         return saida.copyOf(k)
+    }
+
+    /**
+     * Marca em [marcados] os caracteres (ou quebras de linha vazias) de [t] cujo retângulo em
+     * [layout] toca o círculo ([x], [y], [raio]) no mundo. Devolve true se algum caractere novo
+     * foi marcado.
+     */
+    fun marcarCaracteres(
+        t: CaixaTexto,
+        x: Float,
+        y: Float,
+        raio: Float,
+        layout: Layout,
+        marcados: BooleanArray,
+    ): Boolean {
+        val local = Borracha.paraLocal(t, x, y, raio) ?: return false
+        val lx = local.x; val ly = local.y; val lr = local.raio
+        val texto = t.conteudo.texto
+        if (texto.isEmpty()) return false
+        val it = BreakIterator.getCharacterInstance().apply { setText(texto) }
+        var mudou = false
+        for (linha in 0 until layout.lineCount) {
+            val topo = layout.getLineTop(linha).toFloat()
+            val base = layout.getLineBottom(linha).toFloat()
+            if (ly + lr < topo || ly - lr > base) continue
+            val iniLinha = layout.getLineStart(linha)
+            val fimLinha = layout.getLineEnd(linha)
+            val fimVisivel = if (fimLinha > iniLinha && texto[fimLinha - 1] == '\n') fimLinha - 1 else fimLinha
+            if (fimVisivel == iniLinha) {
+                if (fimLinha > iniLinha && iniLinha < marcados.size && !marcados[iniLinha]) {
+                    val esq = layout.getLineLeft(linha)
+                    val dir = esq + t.conteudo.tamanhoFonte * 0.6f
+                    if (hypot(lx - lx.coerceIn(esq, dir), ly - ly.coerceIn(topo, base)) <= lr) {
+                        for (i in iniLinha until min(fimLinha, marcados.size)) marcados[i] = true
+                        mudou = true
+                    }
+                }
+                continue
+            }
+            var a = iniLinha
+            while (a < fimVisivel) {
+                var b = it.following(a)
+                if (b == BreakIterator.DONE || b > fimVisivel) b = fimVisivel
+                if (b <= a) b = a + 1
+                val x1 = layout.getPrimaryHorizontal(a)
+                val x2 = if (b < fimLinha && layout.getLineForOffset(b) == linha) layout.getPrimaryHorizontal(b) else layout.getLineRight(linha)
+                val esq = min(x1, x2)
+                val dir = max(x1, x2)
+                if (hypot(lx - lx.coerceIn(esq, dir), ly - ly.coerceIn(topo, base)) <= lr) {
+                    for (i in a until min(b, marcados.size)) {
+                        if (!marcados[i]) { marcados[i] = true; mudou = true }
+                    }
+                }
+                a = b
+            }
+        }
+        return mudou
+    }
+
+    /**
+     * Prévia visual enquanto a borracha arrasta: mantém o texto no lugar original, esmaece e
+     * risca os caracteres em [marcados], e devolve os retângulos de destaque por linha.
+     */
+    fun layoutMarcado(t: CaixaTexto, marcados: BooleanArray, corMarca: Int): Pair<StaticLayout, List<RectF>> {
+        val c = t.conteudo
+        val s = spannable(c)
+        val corEsmaecida = (corMarca and 0x00FFFFFF) or (0x78 shl 24)
+        for (r in ConteudoTexto.intervalosMarcados(marcados)) {
+            val ini = r.first.coerceIn(0, s.length)
+            val fim = (r.last + 1).coerceIn(0, s.length)
+            if (fim <= ini) continue
+            s.setSpan(ForegroundColorSpan(corEsmaecida), ini, fim, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            s.setSpan(StrikethroughSpan(), ini, fim, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val l = layout(s, c.tamanhoFonte, c.larguraMax, t.props.cor)
+        val retangulos = ArrayList<RectF>()
+        val texto = c.texto
+        for (linha in 0 until l.lineCount) {
+            val iniLinha = l.getLineStart(linha)
+            val fimLinha = l.getLineEnd(linha)
+            val fimVisivel = if (fimLinha > iniLinha && texto[fimLinha - 1] == '\n') fimLinha - 1 else fimLinha
+            val topo = l.getLineTop(linha).toFloat()
+            val base = l.getLineBottom(linha).toFloat()
+            if (fimVisivel == iniLinha) {
+                if (fimLinha > iniLinha && iniLinha < marcados.size && marcados[iniLinha]) {
+                    val esq = l.getLineLeft(linha)
+                    retangulos += RectF(esq, topo, esq + c.tamanhoFonte * 0.6f, base)
+                }
+                continue
+            }
+            var a = -1
+            for (i in iniLinha until min(fimVisivel, marcados.size)) {
+                if (marcados[i]) {
+                    if (a < 0) a = i
+                } else if (a >= 0) {
+                    adicionarRetanguloTrecho(l, linha, fimLinha, a, i, topo, base, retangulos)
+                    a = -1
+                }
+            }
+            if (a >= 0) adicionarRetanguloTrecho(l, linha, fimLinha, a, min(fimVisivel, marcados.size), topo, base, retangulos)
+        }
+        return l to retangulos
+    }
+
+    private fun adicionarRetanguloTrecho(
+        l: StaticLayout,
+        linha: Int,
+        fimLinha: Int,
+        a: Int,
+        b: Int,
+        topo: Float,
+        base: Float,
+        saida: MutableList<RectF>,
+    ) {
+        val x1 = l.getPrimaryHorizontal(a)
+        val x2 = if (b < fimLinha && l.getLineForOffset(b) == linha) l.getPrimaryHorizontal(b) else l.getLineRight(linha)
+        val esq = min(x1, x2)
+        val dir = max(x1, x2)
+        if (dir > esq) saida += RectF(esq, topo, dir, base)
     }
 }
 
